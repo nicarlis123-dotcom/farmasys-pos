@@ -144,7 +144,18 @@ async function initAppPharmacies() {
       state.activePharmacyId = paramFid;
     }
 
+    const selWrap = document.getElementById('app-pharmacy-selector-wrap');
     const sel = document.getElementById('app-pharmacy-select');
+    const hasExplicitTarget = (!isNaN(paramFid) && paramFid > 0) || Boolean(paramCode);
+    if (selWrap) {
+      if (list.length > 1 && !hasExplicitTarget) {
+        selWrap.classList.remove('hidden');
+        selWrap.classList.add('flex');
+      } else {
+        selWrap.classList.add('hidden');
+        selWrap.classList.remove('flex');
+      }
+    }
     if (sel) {
       if (list.length === 0) {
         sel.innerHTML = '<option value="1" class="bg-slate-900 text-white">Sin farmacias registradas</option>';

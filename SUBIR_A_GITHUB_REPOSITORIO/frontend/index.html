@@ -377,8 +377,8 @@
           <p class="text-[11px] text-slate-400">Stock Unificado por Unidad Mínima (Caja ⇄ Blíster ⇄ Unidad)</p>
         </div>
       </div>
-      <!-- Selector de Farmacia / Sucursal Activa -->
-      <div class="flex items-center gap-1.5 bg-slate-800/90 border border-teal-500/40 px-2.5 py-1 rounded-xl">
+      <!-- Selector de Farmacia / Sucursal Activa (solo visible si hay múltiples sucursales sin enlace directo) -->
+      <div id="app-pharmacy-selector-wrap" class="hidden items-center gap-1.5 bg-slate-800/90 border border-teal-500/40 px-2.5 py-1 rounded-xl">
         <span class="text-xs">🏥</span>
         <select
           id="app-pharmacy-select"
@@ -395,8 +395,8 @@
         <span class="text-xs text-teal-300 font-bold flex items-center gap-1">
           <span>👤</span> <span id="header-patient-name">Paciente</span>
         </span>
-        <button type="button" onclick="handlePatientLogout()" title="Cerrar Sesión de Paciente" class="text-[10px] text-rose-400 hover:text-rose-300 font-bold ml-1 pl-2 border-l border-slate-700 cursor-pointer">
-          Salir
+        <button type="button" onclick="handlePatientLogout()" title="Cerrar Sesión" class="ml-2 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition cursor-pointer flex items-center gap-1">
+          <span>🔒</span> <span>Cerrar Sesión</span>
         </button>
       </div>
 
@@ -1153,7 +1153,7 @@
   <!-- TOAST NOTIFICATION -->
   <div id="toast-container" class="fixed top-16 right-4 z-50 space-y-2 pointer-events-none"></div>
 
-    <script src="/app.js?v=20261120"></script>
+    <script src="/app.js?v=20261120b"></script>
 
 <script>
 let pwaDeferredPrompt = null;
