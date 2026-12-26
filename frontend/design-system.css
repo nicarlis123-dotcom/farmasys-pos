@@ -1,0 +1,351 @@
+/* ==========================================================================
+   PHARMA NEXUS ERP 2.0 - PHARMA DESIGN SYSTEM (Capítulo XXXIV)
+   Tokens globales, modo claro/oscuro, componentes empresariales y accesibilidad
+   ========================================================================== */
+
+:root {
+  /* Paleta Corporativa FARMASYS 3.0 */
+  --pn-navy-900: #0F172A;
+  --pn-navy-800: #1E293B;
+  --pn-slate-700: #334155;
+  --pn-emerald-600: #059669;
+  --pn-emerald-500: #10B981;
+  --pn-teal-500: #14B8A6;
+  --pn-emerald-50: #ECFDF5;
+
+  /* Superficies y Texto (Modo Claro) */
+  --pn-bg-app: #F8FAFC;
+  --pn-bg-surface: #FFFFFF;
+  --pn-bg-elevated: #F1F5F9;
+  --pn-text-primary: #0F172A;
+  --pn-text-secondary: #334155;
+  --pn-text-muted: #64748B;
+  --pn-border: #E2E8F0;
+
+  /* Estados Semánticos */
+  --pn-success: #059669;
+  --pn-warning: #D97706;
+  --pn-danger: #DC2626;
+  --pn-info: #2563EB;
+
+  /* Tipografía y Escala */
+  --pn-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --pn-radius-sm: 6px;
+  --pn-radius-md: 10px;
+  --pn-radius-lg: 14px;
+  --pn-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --pn-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --pn-transition: 160ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-theme="dark"] {
+  --pn-bg-app: #0b1120;
+  --pn-bg-surface: #111827;
+  --pn-bg-elevated: #1e293b;
+  --pn-text-primary: #f8fafc;
+  --pn-text-secondary: #cbd5e1;
+  --pn-text-muted: #94a3b8;
+  --pn-border: #334155;
+  --pn-emerald-50: rgba(16, 185, 129, 0.14);
+  --pn-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --pn-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+/* Accesibilidad: foco visible */
+:focus-visible {
+  outline: 2px solid var(--pn-emerald-500);
+  outline-offset: 2px;
+}
+
+body {
+  font-family: var(--pn-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+button, .btn {
+  transition: transform 120ms ease, background-color var(--pn-transition), box-shadow var(--pn-transition);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Componentes Reutilizables Enterprise */
+.pn-card {
+  background: var(--pn-bg-surface);
+  border: 1px solid var(--pn-border);
+  border-radius: var(--pn-radius-md);
+  box-shadow: var(--pn-shadow-sm);
+  color: var(--pn-text-primary);
+  transition: box-shadow var(--pn-transition), border-color var(--pn-transition);
+}
+
+.pn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.pn-badge-success { background: var(--pn-emerald-50); color: var(--pn-success); }
+.pn-badge-warning { background: rgba(217, 119, 6, 0.12); color: var(--pn-warning); }
+.pn-badge-danger  { background: rgba(220, 38, 38, 0.12); color: var(--pn-danger); }
+.pn-badge-info    { background: rgba(2, 132, 199, 0.12); color: var(--pn-info); }
+
+.pn-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: var(--pn-radius-sm);
+  border: 1px solid var(--pn-border);
+  background: var(--pn-bg-surface);
+  color: var(--pn-text-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--pn-transition), border-color var(--pn-transition);
+}
+
+.pn-theme-toggle:hover {
+  background: var(--pn-bg-elevated);
+}
+
+/* Aplicación real de Modo Oscuro sobre superficies Tailwind/HTML existentes */
+[data-theme="dark"] body {
+  background-color: var(--pn-bg-app) !important;
+  color: var(--pn-text-primary) !important;
+}
+
+[data-theme="dark"] .bg-white,
+[data-theme="dark"] .bg-slate-50,
+[data-theme="dark"] .bg-slate-100 {
+  background-color: var(--pn-bg-surface) !important;
+  color: var(--pn-text-primary) !important;
+  border-color: var(--pn-border) !important;
+}
+
+[data-theme="dark"] .text-slate-900,
+[data-theme="dark"] .text-slate-800,
+[data-theme="dark"] .text-slate-700,
+[data-theme="dark"] .text-gray-900,
+[data-theme="dark"] .text-gray-800 {
+  color: var(--pn-text-primary) !important;
+}
+
+[data-theme="dark"] .text-slate-600,
+[data-theme="dark"] .text-slate-500,
+[data-theme="dark"] .text-gray-600,
+[data-theme="dark"] .text-gray-500 {
+  color: var(--pn-text-secondary) !important;
+}
+
+[data-theme="dark"] input,
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  background-color: var(--pn-bg-elevated) !important;
+  color: var(--pn-text-primary) !important;
+  border-color: var(--pn-border) !important;
+}
+
+[data-theme="dark"] table,
+[data-theme="dark"] th,
+[data-theme="dark"] td,
+[data-theme="dark"] tr {
+  border-color: var(--pn-border) !important;
+}
+
+/* Jerarquía de Botones Enterprise (Sección 10) */
+.pn-btn-primary   { background: var(--pn-emerald-600); color: #fff; border-radius: var(--pn-radius-sm); font-weight: 700; }
+.pn-btn-secondary { background: var(--pn-bg-elevated); color: var(--pn-text-primary); border: 1px solid var(--pn-border); border-radius: var(--pn-radius-sm); font-weight: 600; }
+.pn-btn-info      { background: var(--pn-info); color: #fff; border-radius: var(--pn-radius-sm); font-weight: 700; }
+.pn-btn-warning   { background: var(--pn-warning); color: #fff; border-radius: var(--pn-radius-sm); font-weight: 700; }
+.pn-btn-danger    { background: var(--pn-danger); color: #fff; border-radius: var(--pn-radius-sm); font-weight: 700; }
+
+/* Barra superior compacta 64px y prevención de scroll horizontal sin romper position:fixed */
+.pn-topbar {
+  min-height: 64px;
+}
+body {
+  overflow-x: clip;
+}
+
+/* Tablas empresariales con encabezados fijos (Sección 12) */
+.pn-table-wrap {
+  overflow-y: auto;
+  max-height: 55vh;
+}
+.pn-table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--pn-bg-elevated);
+}
+
+/* Barra inferior de estado POS (Sección 4 y 23) */
+.pn-statusbar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 1rem;
+  font-size: 0.72rem;
+  background: var(--pn-navy-900);
+  color: #cbd5e1;
+  border-top: 1px solid #1e293b;
+}
+
+/* Fidelidad Visual FARMASYS 3.0: Total a Cobrar y Panel POS */
+.pn-total-highlight {
+  background: var(--pn-emerald-50);
+  border: 1px solid rgba(5, 150, 105, 0.25);
+  color: var(--pn-emerald-600);
+  border-radius: var(--pn-radius-md);
+  padding: 0.65rem 0.9rem;
+  font-weight: 800;
+}
+
+.pn-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--pn-border);
+  background: var(--pn-bg-surface);
+  color: var(--pn-text-secondary);
+  cursor: pointer;
+}
+.pn-quick-chip.active,
+.pn-quick-chip:hover {
+  background: var(--pn-emerald-600);
+  color: #ffffff;
+  border-color: var(--pn-emerald-600);
+}
+
+/* App-Shell Enterprise 100% fijo sin scroll externo en >= 900px */
+@media (min-width: 900px) {
+  html, body {
+    height: 100vh !important;
+    overflow: hidden !important;
+  }
+  body > header {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    height: 64px !important;
+    z-index: 40 !important;
+    display: flex !important;
+    align-items: center !important;
+  }
+  body > header > div {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+  #mobile-nav-drawer {
+    display: flex !important;
+    position: fixed !important;
+    top: 64px !important;
+    bottom: 28px !important;
+    left: 0 !important;
+    right: auto !important;
+    width: 248px !important;
+    height: calc(100vh - 92px) !important;
+    overflow: hidden !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    z-index: 35 !important;
+  }
+  #mobile-nav-drawer > div {
+    width: 248px !important;
+    height: 100% !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+  }
+  main {
+    position: fixed !important;
+    top: 64px !important;
+    bottom: 28px !important;
+    left: 248px !important;
+    right: 0 !important;
+    width: auto !important;
+    padding: 10px 14px !important;
+    margin: 0 !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    overscroll-behavior: contain !important;
+  }
+  #view-pos {
+    height: 100% !important;
+  }
+  #view-pos > .grid {
+    height: 100% !important;
+    align-items: stretch !important;
+  }
+  #view-pos > .grid > .lg\:col-span-8 {
+    height: 100% !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+  #tabla-lotes-vencimiento {
+    flex: 1 1 auto !important;
+    min-height: 120px !important;
+    max-height: none !important;
+    overflow-y: auto !important;
+  }
+  #view-pos > .grid > .lg\:col-span-4 {
+    height: 100% !important;
+    max-height: 100% !important;
+    position: static !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+  }
+}
+
+/* Hover y selección activa de alta visibilidad en el menú lateral */
+#mobile-nav-drawer details > summary {
+  transition: background-color 140ms ease, color 140ms ease;
+  border-radius: 10px;
+}
+#mobile-nav-drawer details > summary:hover {
+  background-color: rgba(51, 65, 85, 0.78) !important;
+  color: #ffffff !important;
+}
+#mobile-nav-drawer button:not(.bg-rose-600\/20) {
+  border-left: 3px solid transparent;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+#mobile-nav-drawer button:not(.bg-rose-600\/20):hover {
+  background-color: rgba(16, 185, 129, 0.24) !important;
+  color: #ffffff !important;
+  border-left-color: #34d399 !important;
+  transform: translateX(3px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+#mobile-nav-drawer button.pn-nav-active {
+  background-color: #059669 !important;
+  color: #ffffff !important;
+  border-left-color: #6ee7b7 !important;
+  font-weight: 800 !important;
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.45) !important;
+}
+#mobile-nav-drawer button.pn-nav-active:hover {
+  background-color: #047857 !important;
+  transform: none;
+}

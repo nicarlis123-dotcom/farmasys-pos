@@ -692,6 +692,11 @@ function applyRolePermissions(role) {
 }
 
 function logoutPharmacy() {
+  const drawer = document.getElementById('mobile-nav-drawer');
+  if (drawer) {
+    drawer.classList.add('hidden');
+    drawer.classList.remove('flex');
+  }
   sysState.authenticatedPharmacy = null;
   sysState.sessionToken = null;
   sysState.posCart = [];
@@ -1205,22 +1210,22 @@ function handlePosSearchInput(val) {
     triggerInlinePosAiSuggestion(q);
   }
 
+  const normText = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  const qNorm = normText(q);
+
   const matches = (sysState.products || []).filter((p) => {
-    const name = (p.nombre_comercial || '').toLowerCase();
-    const cat = (p.categoria || '').toLowerCase();
-    const active = (p.principio_activo || '').toLowerCase();
-    const barcode = (p.codigo_barras || '').toLowerCase();
-    const shelf = (p.ubicacion_anaquel || '').toLowerCase();
-    const lote = (p.lote || '').toLowerCase();
-    const tags = (p.sintomas_tags || '').toLowerCase();
+    const name = normText(p.nombre_comercial);
+    const active = normText(p.principio_activo);
+    const barcode = normText(p.codigo_barras);
+    // Búsqueda estricta: solo productos cuyo nombre, principio activo o código empiece con las letras escritas
     return (
-      name.includes(q) ||
-      cat.includes(q) ||
-      active.includes(q) ||
-      barcode.includes(q) ||
-      shelf.includes(q) ||
-      lote.includes(q) ||
-      tags.includes(q)
+      name.startsWith(qNorm) ||
+      active.startsWith(qNorm) ||
+      barcode.startsWith(qNorm)
     );
   });
 
@@ -11641,7 +11646,10 @@ async function refreshPosDeliveryTrackingData(codigoOrden) {
   const farmaciaId = Number(f.id || 1);
 
   try {
-    const res = await fetch(`/api/delivery/tracking?farmacia_id=${farmaciaId}&codigo_orden=${encodeURIComponent(codigoOrden)}`);
+    const trackUrl = codigoOrden
+      ? `/api/delivery/tracking?farmacia_id=${farmaciaId}&codigo_orden=${encodeURIComponent(codigoOrden)}`
+      : `/api/delivery/tracking?farmacia_id=${farmaciaId}`;
+    const res = await fetch(trackUrl);
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || 'No se encontró la orden de delivery');
 

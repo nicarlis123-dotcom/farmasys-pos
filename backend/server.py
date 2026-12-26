@@ -213,6 +213,23 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _require_admin_role(self, farmacia_id: int) -> bool:
+        """Exige sesión de farmacia con rol administrativo (bloquea cajeros/vendedores)."""
+        if not self._require_pharmacy_auth(farmacia_id):
+            return False
+        user = self._get_authenticated_user() or {}
+        staff_role = str(user.get("staff_role") or user.get("user_role") or "ADMIN").upper()
+        if staff_role not in {"ADMIN", "ADMINISTRADOR", "PROPIETARIO", "GERENTE"}:
+            self._send_json(
+                403,
+                {
+                    "ok": False,
+                    "error": "Acceso denegado: tu rol (" + staff_role + ") no tiene permiso para configurar o gestionar personal.",
+                },
+            )
+            return False
+        return True
+
     """Manejador HTTP omnicanal para API REST Multi-Farmacia y aplicaciones separadas."""
 
     def log_message(self, format: str, *args) -> None:
@@ -442,6 +459,75 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 audits = db.list_inventory_correction_audits(farmacia_id=farmacia_id)
                 self._send_json(200, {"ok": True, "audits": audits})
+                return
+
+            if path == "/api/audit-logs":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import audit_service
+                limit = int(query.get("limit", ["100"])[0])
+                operation = query.get("operation", [None])[0]
+                entity = query.get("entity", [None])[0]
+                with db._get_connection(farmacia_id) as conn:
+                    logs = audit_service.list_audit_logs(
+                        conn, limit=limit, operation=operation, entity=entity
+                    )
+                self._send_json(200, {"ok": True, "logs": logs})
+                return
+
+            if path == "/api/pos/holds":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import pos_holds_service
+                with db._get_connection(farmacia_id) as conn:
+                    holds = pos_holds_service.list_held_sales(conn)
+                self._send_json(200, {"ok": True, "holds": holds})
+                return
+
+            if path == "/api/ars/insurers":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import ars_service
+                with db._get_connection(farmacia_id) as conn:
+                    insurers = ars_service.list_insurers(conn)
+                self._send_json(200, {"ok": True, "insurers": insurers})
+                return
+
+            if path == "/api/ars/claims":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import ars_service
+                with db._get_connection(farmacia_id) as conn:
+                    claims = ars_service.list_claims(conn)
+                self._send_json(200, {"ok": True, "claims": claims})
+                return
+
+            if path == "/api/accounting/trial-balance":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import accounting_service
+                with db._get_connection(farmacia_id) as conn:
+                    balance = accounting_service.get_trial_balance(conn)
+                self._send_json(200, {"ok": True, "trial_balance": balance})
+                return
+
+            if path == "/api/loyalty/familia-davalsi":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                phone = str(query.get("phone", [""])[0]).strip()
+                name = str(query.get("name", [""])[0]).strip()
+                if not phone:
+                    self._send_json(400, {"ok": False, "error": "Teléfono requerido"})
+                    return
+                import loyalty_service
+                with db._get_connection(farmacia_id) as conn:
+                    member = loyalty_service.enroll_or_get_member(conn, phone, name)
+                    conn.commit()
+                self._send_json(200, {"ok": True, "member": member})
                 return
 
             if path == "/api/pharmacies":
@@ -1023,6 +1109,90 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
         try:
             body = self._read_json_body()
 
+            if path == "/api/pos/holds":
+                farmacia_id = int(body.get("farmacia_id", 1))
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import pos_holds_service
+                with db._get_connection(farmacia_id) as conn:
+                    hold = pos_holds_service.create_held_sale(
+                        conn,
+                        items=body.get("items") or [],
+                        customer_name=body.get("customer_name", ""),
+                        notes=body.get("notes", ""),
+                        created_by=body.get("created_by", "cajero"),
+                    )
+                    conn.commit()
+                self._send_json(201, {"ok": True, "hold": hold})
+                return
+
+            if path == "/api/pos/holds/restore":
+                farmacia_id = int(body.get("farmacia_id", 1))
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import pos_holds_service
+                hold_code = str(body.get("hold_code", "")).strip()
+                with db._get_connection(farmacia_id) as conn:
+                    restored = pos_holds_service.restore_held_sale(conn, hold_code)
+                    conn.commit()
+                if not restored:
+                    self._send_json(404, {"ok": False, "error": "Venta suspendida no encontrada"})
+                    return
+                self._send_json(200, {"ok": True, "hold": restored})
+                return
+
+            if path == "/api/ars/insurers":
+                farmacia_id = int(body.get("farmacia_id", 1))
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import ars_service
+                with db._get_connection(farmacia_id) as conn:
+                    insurer = ars_service.create_insurer(
+                        conn,
+                        name=body.get("name", ""),
+                        rnc=body.get("rnc", ""),
+                        default_coverage_pct=body.get("default_coverage_pct", 80.0),
+                    )
+                    conn.commit()
+                self._send_json(201, {"ok": True, "insurer": insurer})
+                return
+
+            if path == "/api/ars/claims":
+                farmacia_id = int(body.get("farmacia_id", 1))
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import ars_service
+                with db._get_connection(farmacia_id) as conn:
+                    claim = ars_service.create_claim(
+                        conn,
+                        insurer_id=int(body.get("insurer_id", 0)),
+                        affiliate_code=body.get("affiliate_code", ""),
+                        total_amount=float(body.get("total_amount", 0)),
+                        coverage_pct=body.get("coverage_pct"),
+                        authorization_code=body.get("authorization_code", ""),
+                        sale_id=body.get("sale_id"),
+                    )
+                    conn.commit()
+                self._send_json(201, {"ok": True, "claim": claim})
+                return
+
+            if path == "/api/accounting/entries":
+                farmacia_id = int(body.get("farmacia_id", 1))
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import accounting_service
+                with db._get_connection(farmacia_id) as conn:
+                    entry = accounting_service.create_journal_entry(
+                        conn,
+                        description=body.get("description", ""),
+                        lines=body.get("lines") or [],
+                        reference=body.get("reference", ""),
+                        created_by=body.get("created_by", "system"),
+                    )
+                    conn.commit()
+                self._send_json(201, {"ok": True, "entry": entry})
+                return
+
             if path == "/api/pos/guide/start":
                 scen_id = body.get("scenario_id", "venta_rapida")
                 res = pos_guide_hub.start_scenario(scen_id)
@@ -1077,15 +1247,71 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                     "farmacia_id": farmacia_id,
                     "username": username or "admin",
                     "role": "ROL_ADMIN_CAJA",
-                    "rol": "ROL_ADMIN_CAJA"
+                    "rol": "ROL_ADMIN_CAJA",
+                    "staff_role": str(pharmacy_profile.get("rol_actual") or "ADMINISTRADOR").upper(),
                 }
                 token = SimpleJWT.encode(jwt_payload, expires_in=86400 * 3)
                 self._send_json(200, {
                     "ok": True,
                     "token": token,
                     "role": "ROL_ADMIN_CAJA",
+                    "staff_role": jwt_payload["staff_role"],
                     "pharmacy": pharmacy_profile
                 })
+                return
+
+            if path == "/api/auth/verify-owner-config":
+                farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                candidate = str(body.get("password", "")).strip()
+                if not candidate:
+                    self._send_json(400, {"ok": False, "error": "Ingresa la contraseña de administrador o configuración."})
+                    return
+                import owner_config_service
+                with db._get_connection(farmacia_id) as conn:
+                    custom_check = owner_config_service.verify_custom_password(conn, candidate)
+                    uses_custom = custom_check is not None
+                if uses_custom:
+                    if custom_check:
+                        self._send_json(200, {"ok": True, "uses_custom": True})
+                    else:
+                        self._send_json(403, {"ok": False, "error": "Contraseña de configuración incorrecta."})
+                    return
+                # Sin clave propia: validar contra la clave real de administrador de esta farmacia
+                try:
+                    db.authenticate_pharmacy(farmacia_id=farmacia_id, clave_acceso=candidate, username="admin")
+                    self._send_json(200, {"ok": True, "uses_custom": False})
+                except Exception:
+                    self._send_json(403, {"ok": False, "error": "Contraseña de administrador incorrecta."})
+                return
+
+            if path == "/api/auth/set-owner-config-password":
+                farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_admin_role(farmacia_id):
+                    return
+                current_pwd = str(body.get("current_password", "")).strip()
+                new_pwd = str(body.get("new_password", "")).strip()
+                if len(new_pwd) < 4:
+                    self._send_json(400, {"ok": False, "error": "La nueva contraseña debe tener al menos 4 caracteres."})
+                    return
+                import owner_config_service
+                with db._get_connection(farmacia_id) as conn:
+                    custom_check = owner_config_service.verify_custom_password(conn, current_pwd)
+                if custom_check is None:
+                    try:
+                        db.authenticate_pharmacy(farmacia_id=farmacia_id, clave_acceso=current_pwd, username="admin")
+                    except Exception:
+                        self._send_json(403, {"ok": False, "error": "La contraseña actual de administrador no coincide."})
+                        return
+                elif not custom_check:
+                    self._send_json(403, {"ok": False, "error": "La contraseña actual de configuración no coincide."})
+                    return
+                user = self._get_authenticated_user() or {}
+                with db._get_connection(farmacia_id) as conn:
+                    owner_config_service.set_custom_password(conn, new_pwd, updated_by=str(user.get("username") or "admin"))
+                    conn.commit()
+                self._send_json(200, {"ok": True, "message": "Contraseña de configuración actualizada."})
                 return
 
             if path == "/api/patient/auth/login":
@@ -1753,7 +1979,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/pharmacy/config":
                 farmacia_id = safe_farmacia_id(body, 1)
-                if not self._require_pharmacy_auth(farmacia_id):
+                if not self._require_admin_role(farmacia_id):
                     return
                 updated_cfg = db.update_pharmacy_config(farmacia_id, body)
                 self._send_json(200, {"ok": True, "config": updated_cfg})

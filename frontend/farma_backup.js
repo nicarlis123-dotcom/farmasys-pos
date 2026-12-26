@@ -12,26 +12,15 @@
   class FarmaBackupManager {
     constructor() {
       this.isDownloading = false;
-      setTimeout(() => this.injectButton(), 900);
+      // Botón flotante de respaldo eliminado de la pantalla principal:
+      // ahora solo se accede desde Configuración del Dueño.
     }
 
     injectButton() {
-      let dock = document.getElementById('davalsi-quick-dock');
-      if (!dock) {
-        dock = document.createElement('div');
-        dock.id = 'davalsi-quick-dock';
-        dock.style.cssText = 'position:fixed;left:14px;bottom:14px;z-index:9990;display:flex;gap:8px;';
-        document.body.appendChild(dock);
-      }
-      if (document.getElementById('btn-davalsi-backup')) return;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.id = 'btn-davalsi-backup';
-      btn.title = 'Descargar copia de seguridad completa (base de datos + Excel de inventario y ventas del día)';
-      btn.className = 'px-3 py-2 rounded-2xl bg-slate-900/95 hover:bg-slate-800 text-sky-300 font-black text-xs shadow-lg border border-sky-500/40 flex items-center gap-1.5 cursor-pointer';
-      btn.innerHTML = '<span>💾</span><span>Respaldo</span>';
-      btn.onclick = () => this.openModal();
-      dock.appendChild(btn);
+      const existing = document.getElementById('btn-davalsi-backup');
+      if (existing) existing.remove();
+      const dock = document.getElementById('davalsi-quick-dock');
+      if (dock && !dock.children.length) dock.remove();
     }
 
     isLoggedIn() {

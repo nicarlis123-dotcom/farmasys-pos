@@ -3274,9 +3274,9 @@ class DatabaseManager:
 
             blisters_por_caja=b_caja,
 
-            descuento_blister_pct=d.get("descuento_blister_pct", 5.0),
+            descuento_blister_pct=d.get("descuento_blister_pct", 0.0),
 
-            descuento_caja_pct=d.get("descuento_caja_pct", 12.0),
+            descuento_caja_pct=d.get("descuento_caja_pct", 0.0),
 
         )
 
@@ -3557,8 +3557,8 @@ class DatabaseManager:
                         str(data.get("sintomas_tags", "higiene,cuidado personal,farmacia")).strip() or "farmacia",
                         u_min_nombre,
                         float(data["precio_base"]),
-                        float(data.get("descuento_blister_pct", 0.0 if u_blister <= 1 else 5.0)),
-                        float(data.get("descuento_caja_pct", 10.0)),
+                        float(data.get("descuento_blister_pct", 0.0)),
+                        float(data.get("descuento_caja_pct", 0.0)),
                         1 if data.get("requiere_receta") else 0,
                         u_blister,
                         b_caja,
@@ -3595,8 +3595,8 @@ class DatabaseManager:
                         str(data.get("sintomas_tags", "higiene,cuidado personal,farmacia")).strip() or "farmacia",
                         u_min_nombre,
                         float(data["precio_base"]),
-                        float(data.get("descuento_blister_pct", 0.0 if u_blister <= 1 else 5.0)),
-                        float(data.get("descuento_caja_pct", 10.0)),
+                        float(data.get("descuento_blister_pct", 0.0)),
+                        float(data.get("descuento_caja_pct", 0.0)),
                         1 if data.get("requiere_receta") else 0,
                         u_blister,
                         b_caja,
