@@ -519,13 +519,16 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/loyalty/familia-davalsi":
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 phone = str(query.get("phone", [""])[0]).strip()
+                cedula = str(query.get("cedula", [""])[0]).strip()
                 name = str(query.get("name", [""])[0]).strip()
-                if not phone:
-                    self._send_json(400, {"ok": False, "error": "Teléfono requerido"})
+                if not phone and not cedula:
+                    self._send_json(400, {"ok": False, "error": "Cédula o teléfono requerido"})
                     return
                 import loyalty_service
                 with db._get_connection(farmacia_id) as conn:
-                    member = loyalty_service.enroll_or_get_member(conn, phone, name)
+                    member = loyalty_service.enroll_or_get_member(
+                        conn, patient_phone=phone, patient_name=name, patient_cedula=cedula
+                    )
                     conn.commit()
                 self._send_json(200, {"ok": True, "member": member})
                 return
@@ -1174,6 +1177,28 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                     )
                     conn.commit()
                 self._send_json(201, {"ok": True, "claim": claim})
+                return
+
+            if path == "/api/loyalty/redeem":
+                farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import loyalty_service
+                pts = int(body.get("points", 0) or 0)
+                ced = str(body.get("cedula") or body.get("cliente_cedula") or "").strip()
+                ph = str(body.get("phone") or body.get("cliente_telefono") or "").strip()
+                try:
+                    with db._get_connection(farmacia_id) as conn:
+                        res = loyalty_service.redeem_points(
+                            conn,
+                            points_to_redeem=pts,
+                            patient_phone=ph,
+                            patient_cedula=ced,
+                        )
+                        conn.commit()
+                    self._send_json(200, {"ok": True, "redemption": res})
+                except ValueError as ve:
+                    self._send_json(400, {"ok": False, "error": str(ve)})
                 return
 
             if path == "/api/accounting/entries":
@@ -2052,6 +2077,9 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                             c_meds = ", ".join([f"{it.get('cantidad', 1)}x {it.get('presentacion', 'Unid.')} {it.get('product', {}).get('nombre_comercial', '')}" for it in body.get("items", [])]) or "Medicamentos varios"
                             c_tot = float(order_record.get("total_neto", 0.0))
 
+                            rep_nom = str(body.get("repartidor_nombre", "")).strip() or "Por asignar"
+                            rep_tel = str(body.get("repartidor_telefono", "")).strip() or ""
+                            rep_veh = str(body.get("repartidor_vehiculo", "")).strip() or "Delivery Farmacia"
                             conn.execute("""
                                 INSERT OR REPLACE INTO pedidos_delivery_tracking (
                                     farmacia_id, codigo_orden, cliente_nombre, cliente_telefono, cliente_direccion,
@@ -2065,7 +2093,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                                     ?, ?, ?, ?, ?,
                                     ?, ?, ?, ?,
                                     ?, ?,
-                                    str(body.get("repartidor_nombre", "")).strip() or 'Por asignar', str(body.get("repartidor_telefono", "")).strip() or '', str(body.get("repartidor_vehiculo", "")).strip() or 'Delivery Farmacia', 'LISTO_PARA_ENTREGA',
+                                    ?, ?, ?, 'LISTO_PARA_ENTREGA',
                                     18.4746, -69.9328, ?, ?,
                                     18.4746, -69.9328, 0.0, 15,
                                     ?, ?
@@ -2074,9 +2102,31 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                                 order_record["farmacia_id"], order_record["codigo_orden"], order_record.get("cliente_nombre", "Cliente"), order_record.get("cliente_telefono", ""), order_record.get("cliente_direccion", ""),
                                 c_dir_txt, c_lat, c_lng, c_tel,
                                 c_meds, c_tot,
+                                rep_nom, rep_tel, rep_veh,
                                 c_lat, c_lng,
                                 now_str, now_str
                             ))
+                except Exception:
+                    pass
+
+                # Acreditación automática de puntos Familia Davalsi por cédula (o teléfono)
+                loyalty_member = None
+                try:
+                    c_ced = str(body.get("cliente_cedula") or body.get("cedula") or order_record.get("cliente_cedula") or "").strip()
+                    c_ph = str(body.get("cliente_telefono") or body.get("telefono_contacto") or order_record.get("cliente_telefono") or "").strip()
+                    c_nm = str(order_record.get("cliente_nombre") or body.get("cliente_nombre") or "").strip()
+                    c_amt = float(order_record.get("total_neto") or order_record.get("total") or 0.0)
+                    if (c_ced or c_ph) and c_amt > 0:
+                        import loyalty_service
+                        with db._get_connection(order_record["farmacia_id"]) as conn:
+                            loyalty_member = loyalty_service.add_purchase_points(
+                                conn,
+                                patient_phone=c_ph,
+                                purchase_amount=c_amt,
+                                patient_name=c_nm,
+                                patient_cedula=c_ced,
+                            )
+                            conn.commit()
                 except Exception:
                     pass
 
@@ -2090,6 +2140,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                         "order": order_record,
                         "pharmacy_config": cfg,
                         "whatsapp_dispatches": whatsapp_dispatches,
+                        "loyalty": loyalty_member,
                     },
                 )
                 return

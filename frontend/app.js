@@ -282,6 +282,14 @@ async function refreshAllData() {
   ]);
 }
 
+function normalizeSearchText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
 async function loadProducts() {
   const fid = getActiveAppPharmacyId();
   const params = new URLSearchParams();
@@ -306,12 +314,43 @@ async function loadProducts() {
         const fullData = await fullRes.json();
         if (fullData.ok) state.products = fullData.products;
       }
-      state.filteredProducts = state.selectedSymptom === 'favoritos'
+      let list = state.selectedSymptom === 'favoritos'
         ? (data.products || []).filter((p) => isAppFavorite(p.id))
-        : data.products;
+        : (data.products || []);
+      const qNorm = normalizeSearchText(state.searchQuery);
+      if (qNorm) {
+        const allProds = state.products && state.products.length ? state.products : list;
+        const directMatches = allProds.filter((p) =>
+          normalizeSearchText(p.nombre_comercial).startsWith(qNorm) ||
+          normalizeSearchText(p.principio_activo).startsWith(qNorm) ||
+          normalizeSearchText(p.codigo_barras).startsWith(qNorm)
+        );
+        // Incluir también otros medicamentos que compartan el mismo principio activo (ej. acetaminofén -> Sinedol, Paracetamol)
+        const activeKeys = new Set();
+        directMatches.forEach((p) => {
+          normalizeSearchText(p.principio_activo)
+            .split(/[,+/()]+/)
+            .map((t) => t.trim())
+            .filter((t) => t.length >= 4)
+            .forEach((t) => activeKeys.add(t));
+        });
+        const directIds = new Set(directMatches.map((p) => p.id));
+        const equivalentMatches = allProds.filter((p) => {
+          if (directIds.has(p.id)) return false;
+          const pa = normalizeSearchText(p.principio_activo);
+          if (!pa) return false;
+          for (const key of activeKeys) {
+            if (pa.includes(key)) return true;
+          }
+          return false;
+        });
+        list = [...directMatches, ...equivalentMatches];
+      }
+      state.filteredProducts = list;
       renderAppProductsGrid();
       renderPosQuickBarcodes();
       renderBackofficeInventory();
+      if (typeof loadBuyAgainStrip === 'function') loadBuyAgainStrip();
     }
   } catch (err) {
     const grid = document.getElementById('app-products-grid');
@@ -1242,11 +1281,12 @@ function handlePosBarcodeSubmit(event) {
   const pres = document.getElementById('pos-scan-presentation').value;
   if (!query) return;
 
+  const qNorm = normalizeSearchText(query);
   const product = state.products.find(
     (p) =>
-      p.codigo_barras.toLowerCase() === query ||
-      p.nombre_comercial.toLowerCase().includes(query) ||
-      p.principio_activo.toLowerCase().includes(query)
+      normalizeSearchText(p.codigo_barras) === qNorm ||
+      normalizeSearchText(p.nombre_comercial).startsWith(qNorm) ||
+      normalizeSearchText(p.principio_activo).startsWith(qNorm)
   );
 
   if (!product) {
@@ -2201,7 +2241,12 @@ function applyPatientAppServiceConfig(cfg) {
   const infoPhoneLink = document.getElementById('app-info-phone-link');
   if (infoPhoneLink && cfg.telefono) infoPhoneLink.href = `tel:${String(cfg.telefono).replace(/[^0-9+]/g, '')}`;
   const infoHours = document.getElementById('app-info-hours');
-  const horarioText = cfg.horario || 'Lun-Dom 7:00 AM - 11:00 PM';
+  const horarioText = cfg.horario || 'Lun-Dom 9:00 AM - 10:00 PM';
+  const consultBtn = document.getElementById('app-info-consult-btn');
+  const consultLbl = document.getElementById('app-info-consult-label');
+  const telDigits = String(cfg.telefono || cfg.telefono_whatsapp || '').replace(/\D/g, '');
+  if (consultBtn) consultBtn.href = telDigits ? `tel:${telDigits}` : 'tel:';
+  if (consultLbl) consultLbl.textContent = cfg.telefono ? `Consultar (${cfg.telefono})` : 'Consultar';
   if (infoHours) infoHours.textContent = horarioText;
   const openStatus = evaluatePharmacyOpenStatus(horarioText);
   state.pharmacyOpenStatus = openStatus;
@@ -2483,16 +2528,18 @@ function handleChronicMedSearch(query) {
   const suggestionsBox = document.getElementById('pac-chronic-med-suggestions');
   if (!suggestionsBox) return;
 
-  if (val.length < 2) {
+  if (val.length < 1) {
     suggestionsBox.classList.add('hidden');
     suggestionsBox.innerHTML = '';
     return;
   }
 
   const products = (typeof state !== 'undefined' && state.products) ? state.products : [];
-  const matches = products.filter(p => 
-    (p.nombre || '').toLowerCase().includes(val) || 
-    (p.principio_activo || '').toLowerCase().includes(val)
+  const qNorm = normalizeSearchText(val);
+  const matches = products.filter(p =>
+    normalizeSearchText(p.nombre_comercial || p.nombre).startsWith(qNorm) ||
+    normalizeSearchText(p.principio_activo).startsWith(qNorm) ||
+    normalizeSearchText(p.codigo_barras).startsWith(qNorm)
   ).slice(0, 6);
 
   if (matches.length === 0) {
@@ -3504,6 +3551,7 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
         const rPhone = String(r.paciente_telefono || r.telefono || '').replace(/[^0-9]/g, '');
         return !rPhone || !myCleanPhone || rPhone.includes(myCleanPhone) || myCleanPhone.includes(rPhone);
       });
+      if (typeof _saveAppChronicCache === 'function') _saveAppChronicCache(todosMisCronicos);
 
       // Alerta activa SOLO cuando la fecha se esté acercando a su siguiente compra (<= 5 días o vencido reciente)
       const alertas5d = todosMisCronicos.filter(r => {
@@ -3585,12 +3633,14 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
                     <h5 class="font-black text-slate-900 text-sm mt-1">💊 ${r.medicamento_nombre}</h5>
                     <p class="text-xs text-slate-600 font-semibold">Dosis: ${r.dosis_diaria || '1 cada 24 horas'} • Fecha estimada: ${r.fecha_proximo_vencimiento_tratamiento || r.fecha_proximo_vencimiento}</p>
                   </div>
-                  <div class="flex items-center gap-2 shrink-0">
+                  <div class="flex flex-wrap items-center gap-1.5 shrink-0">
                     ${r.producto_id ? `
                       <button type="button" onclick="addToAppCart(${r.producto_id}, 'CAJA'); closeAppInteractiveVitalsModal();" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs cursor-pointer">
                         🛒 Al Carrito
                       </button>
                     ` : ''}
+                    <button type="button" onclick="editChronicFromApp(${r.id || 0})" class="px-2.5 py-1.5 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-900 font-bold text-xs cursor-pointer">✏️ Editar</button>
+                    <button type="button" onclick="deleteChronicFromApp(${r.id || 0})" class="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-xs cursor-pointer">🗑️ Borrar</button>
                     <a href="${r.whatsapp_url || r.wa_link || '#'}" target="_blank" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer">
                       💬 Pedir por WhatsApp
                     </a>
@@ -3611,12 +3661,16 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
               </p>
               <div class="space-y-2 pt-2">
                 ${todosMisCronicos.map(r => `
-                  <div class="p-3 rounded-xl bg-white border border-emerald-200 flex items-center justify-between text-xs">
+                  <div class="p-3 rounded-xl bg-white border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div>
                       <span class="font-bold text-slate-900">💊 ${r.medicamento_nombre}</span>
                       <span class="text-slate-500 block text-[11px]">Próxima compra: ${r.fecha_proximo_vencimiento_tratamiento || r.fecha_proximo_vencimiento} (faltan ${r.dias_restantes} días)</span>
                     </div>
-                    <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">Al día</span>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">Al día</span>
+                      <button type="button" onclick="editChronicFromApp(${r.id || 0})" class="px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-900 font-bold text-[10px] cursor-pointer" title="Cambiar medicamento o principio activo">✏️ Editar</button>
+                      <button type="button" onclick="deleteChronicFromApp(${r.id || 0})" class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[10px] cursor-pointer" title="Borrar medicamento crónico">🗑️ Borrar</button>
+                    </div>
                   </div>
                 `).join('')}
               </div>
@@ -3632,6 +3686,109 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
       }
     });
 }
+
+window._cachedAppChronicList = [];
+function _saveAppChronicCache(list) {
+  window._cachedAppChronicList = Array.isArray(list) ? list : [];
+}
+
+window.editChronicFromApp = function(id) {
+  const rec = (window._cachedAppChronicList || []).find((x) => Number(x.id) === Number(id));
+  if (!rec) {
+    if (typeof openChronicPatientModal === 'function') openChronicPatientModal();
+    return;
+  }
+  if (typeof openChronicPatientModal === 'function') openChronicPatientModal();
+  const setVal = (eid, val) => { const el = document.getElementById(eid); if (el && val != null) el.value = val; };
+  setVal('pac-chronic-name', rec.paciente_nombre || rec.nombre || '');
+  setVal('pac-chronic-phone', rec.paciente_telefono || rec.telefono || '');
+  setVal('pac-chronic-cedula', rec.paciente_cedula || rec.cedula || '');
+  setVal('pac-chronic-med', rec.medicamento_nombre || '');
+  setVal('pac-chronic-pa', rec.principio_activo || '');
+  setVal('pac-chronic-prod-id', rec.producto_id || 0);
+  if (rec.diagnostico) setVal('pac-chronic-diag', rec.diagnostico);
+  showToast('✏️ Edita el medicamento o principio activo y guarda los cambios.');
+};
+
+window.deleteChronicFromApp = async function(id) {
+  if (!id) return;
+  if (!confirm('¿Deseas borrar este medicamento crónico de tu lista?')) return;
+  try {
+    const res = await fetch('/api/chronic-patients/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ farmacia_id: getActiveAppPharmacyId(), paciente_cronico_id: Number(id) }),
+    });
+    const data = await res.json();
+    if (data && data.ok) {
+      showToast('🗑️ Medicamento crónico eliminado.');
+      loadAppChronic5DayReminders(false);
+    } else {
+      showToast(data.error || 'No se pudo borrar.', 'error');
+    }
+  } catch (e) {
+    showToast('Error de conexión al borrar.', 'error');
+  }
+};
+
+window._appSelectedRecipeFileName = '';
+window._appSelectedRecipeUrl = '';
+window.handleAppRecipePhotoSelected = async function(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  window._appSelectedRecipeFileName = file.name;
+  const wrap = document.getElementById('app-receta-preview-wrap');
+  const img = document.getElementById('app-receta-preview-img');
+  const lbl = document.getElementById('app-receta-file-name');
+  const reader = new FileReader();
+  reader.onload = async (ev) => {
+    const dataUrl = ev.target.result;
+    if (img) img.src = dataUrl;
+    if (wrap) wrap.classList.remove('hidden');
+    if (lbl) lbl.textContent = `Foto lista: ${file.name} (subiendo...)`;
+    try {
+      const res = await fetch('/api/upload-prescription', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          farmacia_id: getActiveAppPharmacyId(),
+          filename: file.name,
+          image_data: dataUrl,
+          cliente_nombre: (currentPatient && currentPatient.nombre_completo) || localStorage.getItem('davalsi_chronic_name') || 'Paciente App',
+          cliente_telefono: (currentPatient && currentPatient.telefono) || localStorage.getItem('davalsi_chronic_phone') || '',
+        }),
+      });
+      const d = await res.json();
+      if (d && d.ok) {
+        window._appSelectedRecipeUrl = d.url || d.file_url || '';
+        if (lbl) lbl.textContent = `✅ Receta guardada: ${file.name}. Pulsa enviar por WhatsApp.`;
+      } else {
+        if (lbl) lbl.textContent = `📷 Foto lista: ${file.name}. Adjúntala al abrir WhatsApp.`;
+      }
+    } catch (e) {
+      if (lbl) lbl.textContent = `📷 Foto lista: ${file.name}. Adjúntala al abrir WhatsApp.`;
+    }
+  };
+  reader.readAsDataURL(file);
+};
+
+window.sendAppRecipeViaWhatsApp = function() {
+  const rawPhone =
+    (state.pharmacyConfig && state.pharmacyConfig.telefono_whatsapp) ||
+    (state.activePharmacy && state.activePharmacy.telefono_whatsapp) ||
+    '18095550199';
+  let digits = String(rawPhone).replace(/\D/g, '');
+  if (digits.length === 10 && /^(809|829|849)/.test(digits)) digits = '1' + digits;
+  const note = (document.getElementById('app-receta-wa-note')?.value || '').trim();
+  const patientName = (currentPatient && currentPatient.nombre_completo) || localStorage.getItem('davalsi_chronic_name') || 'Paciente';
+  const lines = [
+    `Hola, soy *${patientName}* y envío mi receta médica desde la App.`,
+    window._appSelectedRecipeUrl ? `Enlace de receta: ${window.location.origin}${window._appSelectedRecipeUrl}` : (window._appSelectedRecipeFileName ? `(Adjunto foto: ${window._appSelectedRecipeFileName})` : '(Adjunto foto de mi receta a continuación)'),
+  ];
+  if (note) lines.push(`Nota: ${note}`);
+  window.open(`https://wa.me/${digits}?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
+  showToast('💬 Abriendo WhatsApp para enviar tu receta a la farmacia.');
+};
 
 async function savePatientVitalsFromApp() {
   const nameVal = (document.getElementById('app-vital-save-name')?.value || '').trim();
@@ -4625,6 +4782,100 @@ function closePatientOrdersModal() {
   modal.classList.add('hidden');
   modal.classList.remove('flex');
 }
+
+function reorderSingleItem(productId, presentacion) {
+  const product = (state.products || []).find((p) => Number(p.id) === Number(productId));
+  if (!product) {
+    showToast('Este medicamento ya no está disponible en el catálogo.', 'error');
+    return;
+  }
+  const pres = presentacion || 'UNIDAD';
+  if (typeof addToAppCartDirect === 'function') {
+    addToAppCartDirect(product.id, pres);
+    return;
+  }
+  const existing = (state.appCart || []).find(
+    (i) => i.product && Number(i.product.id) === Number(product.id) && i.presentacion === pres
+  );
+  if (existing) existing.cantidad += 1;
+  else state.appCart.push({ product, presentacion: pres, cantidad: 1 });
+  if (typeof saveAppCart === 'function') saveAppCart();
+  if (typeof updateAppCartUI === 'function') updateAppCartUI();
+  showToast(`✅ ${product.nombre_comercial} (${pres}) agregado al carrito.`);
+}
+window.reorderSingleItem = reorderSingleItem;
+
+async function loadBuyAgainStrip() {
+  const sec = document.getElementById('section-buy-again');
+  const grid = document.getElementById('buy-again-grid');
+  if (!sec || !grid) return;
+
+  const phone = (typeof currentPatient !== 'undefined' && currentPatient && currentPatient.telefono)
+    || localStorage.getItem('davalsi_chronic_phone')
+    || '';
+  const name = (typeof currentPatient !== 'undefined' && currentPatient && currentPatient.nombre_completo)
+    || localStorage.getItem('davalsi_chronic_name')
+    || '';
+  if (!phone && !name) {
+    sec.classList.add('hidden');
+    return;
+  }
+
+  try {
+    const params = new URLSearchParams();
+    params.set('farmacia_id', String(getActiveAppPharmacyId()));
+    if (phone) params.set('telefono', phone);
+    if (name) params.set('nombre', name);
+    const res = await fetch(`/api/patient/orders?${params.toString()}`);
+    const data = await res.json();
+    if (!data || !data.ok || !Array.isArray(data.orders) || data.orders.length === 0) {
+      sec.classList.add('hidden');
+      return;
+    }
+
+    const seen = new Set();
+    const recentItems = [];
+    for (const o of data.orders) {
+      for (const it of (o.items || [])) {
+        const key = `${it.producto_id || it.nombre_comercial}_${it.presentacion || 'UNIDAD'}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const live = (state.products || []).find(
+          (p) => (it.producto_id && Number(p.id) === Number(it.producto_id))
+            || normalizeSearchText(p.nombre_comercial) === normalizeSearchText(it.nombre_comercial)
+        );
+        if (!live || (live.vencimiento && live.vencimiento.vencido)) continue;
+        if (!live.inventario || live.inventario.stock_total_unidades <= 0) continue;
+        const pres = it.presentacion || 'UNIDAD';
+        const price = (live.precios_presentacion && live.precios_presentacion[pres]) || live.precio_base;
+        recentItems.push({ live, pres, price });
+        if (recentItems.length >= 6) break;
+      }
+      if (recentItems.length >= 6) break;
+    }
+
+    if (recentItems.length === 0) {
+      sec.classList.add('hidden');
+      return;
+    }
+
+    grid.innerHTML = recentItems.map(({ live, pres, price }) => `
+      <div class="min-w-[185px] max-w-[210px] shrink-0 p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-2">
+        <div>
+          <p class="font-extrabold text-xs text-slate-900 leading-snug line-clamp-2">${live.nombre_comercial}</p>
+          <p class="text-[10px] font-bold text-slate-500 mt-0.5">${pres} · <strong class="text-emerald-700 font-mono">${formatRD(price)}</strong></p>
+        </div>
+        <button type="button" onclick="reorderSingleItem(${live.id}, '${pres}')" class="w-full py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] shadow-xs cursor-pointer transition">
+          + Reordenar
+        </button>
+      </div>
+    `).join('');
+    sec.classList.remove('hidden');
+  } catch (e) {
+    sec.classList.add('hidden');
+  }
+}
+window.loadBuyAgainStrip = loadBuyAgainStrip;
 
 async function loadPatientOrders() {
   const listEl = document.getElementById('patient-orders-list');

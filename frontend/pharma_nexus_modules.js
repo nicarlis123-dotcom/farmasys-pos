@@ -258,6 +258,74 @@
     }
   };
 
+  // Consulta y canje de puntos Familia Davalsi en caja POS (1 punto = RD$ 1.00)
+  window.checkPosLoyaltyPoints = async function () {
+    const ced = (document.getElementById('pos-client-cedula')?.value || '').trim();
+    const ph = (document.getElementById('pos-client-phone')?.value || '').trim();
+    const nm = (document.getElementById('pos-client-name')?.value || '').trim();
+    const lbl = document.getElementById('pos-loyalty-balance-txt');
+    if (!ced && !ph) {
+      if (lbl) lbl.textContent = '⚠️ Escribe cédula o teléfono';
+      return;
+    }
+    try {
+      const qs = new URLSearchParams({ farmacia_id: getFid(), cedula: ced, phone: ph, name: nm });
+      const res = await fetch('/api/loyalty/familia-davalsi?' + qs.toString(), { headers: getAuthHeaders() });
+      const d = await res.json();
+      if (d && d.ok && d.member) {
+        const pts = Number(d.member.points_balance || 0);
+        if (lbl) lbl.textContent = `Disponibles: ${pts} pts (RD$ ${pts.toFixed(2)})`;
+        const inp = document.getElementById('pos-loyalty-redeem-input');
+        if (inp) inp.max = String(pts);
+      } else if (lbl) {
+        lbl.textContent = d.error || 'No se pudo consultar puntos';
+      }
+    } catch (e) {
+      if (lbl) lbl.textContent = 'Error de conexión';
+    }
+  };
+
+  window.applyPosLoyaltyRedemption = async function () {
+    const ced = (document.getElementById('pos-client-cedula')?.value || '').trim();
+    const ph = (document.getElementById('pos-client-phone')?.value || '').trim();
+    const inp = document.getElementById('pos-loyalty-redeem-input');
+    const lbl = document.getElementById('pos-loyalty-balance-txt');
+    const pts = parseInt((inp && inp.value) || '0', 10);
+    if (!ced && !ph) {
+      if (lbl) lbl.textContent = '⚠️ Escribe cédula o teléfono';
+      return;
+    }
+    if (!pts || pts <= 0) {
+      if (lbl) lbl.textContent = '⚠️ Indica cuántos puntos canjear';
+      return;
+    }
+    try {
+      const res = await fetch('/api/loyalty/redeem', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ farmacia_id: Number(getFid()), cedula: ced, phone: ph, points: pts }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        if (lbl) lbl.textContent = '❌ ' + (d.error || 'No se pudo canjear');
+        return;
+      }
+      const red = d.redemption;
+      const typeSel = document.getElementById('pos-manual-discount-type');
+      const valInp = document.getElementById('pos-manual-discount-val');
+      if (typeSel) typeSel.value = 'RD';
+      if (valInp) {
+        const cur = parseFloat(valInp.value || '0') || 0;
+        valInp.value = (cur + Number(red.discount_rd || 0)).toFixed(2);
+      }
+      if (typeof onManualDiscountChange === 'function') onManualDiscountChange();
+      if (lbl) lbl.textContent = `✅ Canjeados ${red.points_redeemed} pts (-RD$ ${Number(red.discount_rd).toFixed(2)}) · Quedan: ${red.remaining_balance} pts`;
+      if (inp) inp.value = '';
+    } catch (e) {
+      if (lbl) lbl.textContent = 'Error de conexión al canjear';
+    }
+  };
+
   // Resaltado persistente de la opción activa en el menú lateral izquierdo
   document.addEventListener('click', function (ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('#mobile-nav-drawer button') : null;

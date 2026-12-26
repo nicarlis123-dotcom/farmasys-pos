@@ -4,7 +4,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/design-system.css?v=10" />
+  <link rel="stylesheet" href="/design-system.css?v=11" />
   <script>
     // Soporte transparente para ejecución local o file://: redirige peticiones /api al backend en localhost:8080
     (function() {
@@ -134,7 +134,7 @@
   </script>
 
 </head>
-<body class="min-h-screen flex flex-col bg-slate-100 text-slate-900">
+<body class="pn-pos-shell min-h-screen flex flex-col bg-slate-100 text-slate-900">
     <!-- =====================================================================
        PANTALLA DE CARGA OFICIAL FARMASYS (SÍMBOLO 3D CON LUCES ALTERNADAS)
        ===================================================================== -->
@@ -1263,16 +1263,19 @@
             </div>
           </div>
 
-          <!-- CLIENTE: TELÉFONO Y NOMBRE (SIEMPRE VISIBLES SIN SCROLL) -->
-          <div class="grid grid-cols-2 gap-1.5">
-            <input id="pos-client-cedula" type="hidden" oninput="checkPosPatientAllergies(this.value)" />
+          <!-- CLIENTE: TELÉFONO, CÉDULA (PUNTOS) Y NOMBRE (SIEMPRE VISIBLES SIN SCROLL) -->
+          <div class="grid grid-cols-3 gap-1.5">
             <div>
-              <label class="block text-[10px] font-extrabold text-slate-600 uppercase">📞 Teléfono</label>
-              <input id="pos-client-phone" type="tel" placeholder="809-555-1234" oninput="checkPosClientPendingDebt()" class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono font-semibold bg-white text-slate-900 focus:border-emerald-600 focus:outline-none" />
+              <label class="block text-[9px] font-extrabold text-slate-600 uppercase">📞 Teléfono</label>
+              <input id="pos-client-phone" type="tel" placeholder="809-555-1234" oninput="checkPosClientPendingDebt()" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono font-semibold bg-white text-slate-900 focus:border-emerald-600 focus:outline-none" />
             </div>
             <div>
-              <label class="block text-[10px] font-extrabold text-slate-600 uppercase">👤 Nombre *</label>
-              <input id="pos-client-name" type="text" value="Cliente de Mostrador" oninput="checkPosClientPendingDebt()" class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold bg-white text-slate-900 focus:border-emerald-600 focus:outline-none" />
+              <label class="block text-[9px] font-extrabold text-emerald-700 uppercase">🪪 Cédula (Pts)</label>
+              <input id="pos-client-cedula" type="text" placeholder="402-1234567-1" oninput="checkPosPatientAllergies(this.value)" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-emerald-300 text-[11px] font-mono font-semibold bg-white text-slate-900 focus:border-emerald-600 focus:outline-none" />
+            </div>
+            <div>
+              <label class="block text-[9px] font-extrabold text-slate-600 uppercase">👤 Nombre *</label>
+              <input id="pos-client-name" type="text" value="Cliente de Mostrador" oninput="checkPosClientPendingDebt()" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] font-semibold bg-white text-slate-900 focus:border-emerald-600 focus:outline-none" />
             </div>
           </div>
 
@@ -1309,6 +1312,23 @@
           </div>
 
           <!-- OPCIONES DESPLEGABLES (CERRADAS POR DEFECTO PARA EVITAR SCROLL) -->
+          <details id="pos-loyalty-redeem-details" class="rounded-xl bg-emerald-50/70 border border-emerald-200">
+            <summary class="px-2.5 py-1.5 cursor-pointer font-extrabold text-emerald-900 uppercase text-[10px] flex items-center justify-between select-none">
+              <span>🎁 Canjear Puntos (Familia Davalsi)</span>
+              <span class="text-[10px] text-emerald-600 font-bold">▾</span>
+            </summary>
+            <div class="p-2 pt-1.5 space-y-1.5 text-xs border-t border-emerald-200">
+              <div class="flex items-center justify-between gap-1.5">
+                <span id="pos-loyalty-balance-txt" class="text-[11px] font-bold text-slate-700">Ingresa cédula o teléfono</span>
+                <button type="button" onclick="checkPosLoyaltyPoints()" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-black cursor-pointer shrink-0">🔍 Ver Pts</button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <input id="pos-loyalty-redeem-input" type="number" min="1" step="1" placeholder="Pts (1 pt = RD$1)" class="flex-1 px-2.5 py-1 rounded-lg border border-emerald-300 bg-white font-mono font-bold text-xs text-slate-900" />
+                <button type="button" onclick="applyPosLoyaltyRedemption()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black cursor-pointer shrink-0">✅ Canjear</button>
+              </div>
+            </div>
+          </details>
+
           <details id="pos-manual-discount-details" class="rounded-xl bg-slate-50 border border-slate-200">
             <summary class="px-2.5 py-1.5 cursor-pointer font-extrabold text-slate-700 uppercase text-[10px] flex items-center justify-between select-none">
               <span>🏷️ Descuento Manual (Opcional)</span>
@@ -7236,7 +7256,7 @@
     window.addEventListener('online', () => updateConnBadge(true));
     window.addEventListener('offline', () => updateConnBadge(false));
   </script>
-  <script src="/pharma_nexus_modules.js?v=4"></script>
+  <script src="/pharma_nexus_modules.js?v=5"></script>
   <script>
     // Atajos de teclado Enterprise POS (Capítulo 34.8)
     document.addEventListener('keydown', function(e) {

@@ -234,13 +234,17 @@ body {
   border-color: var(--pn-emerald-600);
 }
 
-/* App-Shell Enterprise 100% fijo sin scroll externo en >= 900px */
+/* App-Shell Enterprise 100% fijo sin scroll externo en >= 900px (EXCLUSIVO DEL POS) */
+body.pn-pos-shell {
+  overflow-x: clip;
+}
 @media (min-width: 900px) {
-  html, body {
+  html:has(body.pn-pos-shell),
+  body.pn-pos-shell {
     height: 100vh !important;
     overflow: hidden !important;
   }
-  body > header {
+  body.pn-pos-shell > header {
     position: fixed !important;
     top: 0 !important;
     left: 0 !important;
@@ -250,13 +254,13 @@ body {
     display: flex !important;
     align-items: center !important;
   }
-  body > header > div {
+  body.pn-pos-shell > header > div {
     width: 100% !important;
     max-width: 100% !important;
     padding-top: 0 !important;
     padding-bottom: 0 !important;
   }
-  #mobile-nav-drawer {
+  body.pn-pos-shell #mobile-nav-drawer {
     display: flex !important;
     position: fixed !important;
     top: 64px !important;
@@ -270,13 +274,13 @@ body {
     backdrop-filter: none !important;
     z-index: 35 !important;
   }
-  #mobile-nav-drawer > div {
+  body.pn-pos-shell #mobile-nav-drawer > div {
     width: 248px !important;
     height: 100% !important;
     overflow-y: auto !important;
     overscroll-behavior: contain !important;
   }
-  main {
+  body.pn-pos-shell main {
     position: fixed !important;
     top: 64px !important;
     bottom: 28px !important;
@@ -289,27 +293,27 @@ body {
     overflow-x: hidden !important;
     overscroll-behavior: contain !important;
   }
-  #view-pos {
+  body.pn-pos-shell #view-pos {
     height: 100% !important;
   }
-  #view-pos > .grid {
+  body.pn-pos-shell #view-pos > .grid {
     height: 100% !important;
     align-items: stretch !important;
   }
-  #view-pos > .grid > .lg\:col-span-8 {
+  body.pn-pos-shell #view-pos > .grid > .lg\:col-span-8 {
     height: 100% !important;
     min-height: 0 !important;
     display: flex !important;
     flex-direction: column !important;
     overflow: hidden !important;
   }
-  #tabla-lotes-vencimiento {
+  body.pn-pos-shell #tabla-lotes-vencimiento {
     flex: 1 1 auto !important;
     min-height: 120px !important;
     max-height: none !important;
     overflow-y: auto !important;
   }
-  #view-pos > .grid > .lg\:col-span-4 {
+  body.pn-pos-shell #view-pos > .grid > .lg\:col-span-4 {
     height: 100% !important;
     max-height: 100% !important;
     position: static !important;

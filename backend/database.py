@@ -757,7 +757,7 @@ class DatabaseManager:
 
                 public_base_url TEXT NOT NULL DEFAULT 'http://localhost:8080',
 
-                horario TEXT NOT NULL DEFAULT 'Lun-Dom 7:00 AM - 11:00 PM',
+                horario TEXT NOT NULL DEFAULT 'Lun-Dom 9:00 AM - 10:00 PM',
 
                 activa INTEGER NOT NULL DEFAULT 1
 
@@ -1111,7 +1111,7 @@ class DatabaseManager:
                     rnc TEXT NOT NULL DEFAULT '1-31-99887-2',
                     banco_nombre TEXT NOT NULL DEFAULT 'Banco Popular / Banreservas',
                     banco_cuenta TEXT NOT NULL DEFAULT 'Popular: 789-451230-9 | Banreservas: 960-112233-4',
-                    horario TEXT NOT NULL DEFAULT 'Lun-Dom 7:00 AM - 11:00 PM',
+                    horario TEXT NOT NULL DEFAULT 'Lun-Dom 9:00 AM - 10:00 PM',
                     db_filename TEXT NOT NULL DEFAULT '',
                     activa INTEGER NOT NULL DEFAULT 1,
                     fecha_creacion TEXT NOT NULL,
@@ -1173,7 +1173,7 @@ class DatabaseManager:
 
                     public_base_url TEXT NOT NULL DEFAULT 'http://localhost:8080',
 
-                    horario TEXT NOT NULL DEFAULT 'Lun-Dom 7:00 AM - 11:00 PM',
+                    horario TEXT NOT NULL DEFAULT 'Lun-Dom 9:00 AM - 10:00 PM',
 
                     activa INTEGER NOT NULL DEFAULT 1
 
