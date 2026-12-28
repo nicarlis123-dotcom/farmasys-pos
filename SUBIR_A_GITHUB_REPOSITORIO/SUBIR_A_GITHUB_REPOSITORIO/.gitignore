@@ -1,0 +1,26 @@
+# Bases de datos y archivos privados de producción
+*.db
+*.sqlite
+*.sqlite3
+data/*.db
+data/*.sqlite
+data/tenants/
+respaldos/*.zip
+uploads/
+
+# Entornos y secretos locales
+.env
+.env.*
+venv/
+.venv/
+
+# Cachés de Python y pruebas
+__pycache__/
+*.py[cod]
+*.log
+.pytest_cache/
+
+# Archivos de sistema / IDE
+.DS_Store
+Thumbs.db
+.vscode/

@@ -270,6 +270,18 @@
       </div>
 
       <div class="p-6 space-y-4">
+        <!-- Selector visible de Farmacia / Sector antes de entrar -->
+        <div id="app-login-pharmacy-wrap" class="hidden p-2.5 rounded-2xl bg-teal-50/80 border border-teal-200 space-y-1">
+          <label for="app-login-pharmacy-select" class="block text-[10px] font-black uppercase tracking-wider text-teal-900">
+            🏥 Elige la farmacia / sector más conveniente:
+          </label>
+          <select
+            id="app-login-pharmacy-select"
+            onchange="onAppPharmacyChange(this.value)"
+            class="w-full px-3 py-2 rounded-xl border border-teal-300 bg-white text-xs font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none cursor-pointer"
+          ></select>
+        </div>
+
         <!-- Selector Modo: Iniciar Sesión vs Registro vs Recuperar Clave -->
         <div class="flex rounded-xl bg-slate-100 p-1 text-[11px] font-bold gap-1">
           <button type="button" id="tab-patient-login" onclick="switchPatientAuthMode('login')" class="flex-1 py-2 rounded-lg bg-white text-teal-800 shadow transition cursor-pointer">
@@ -397,14 +409,14 @@
           <p class="hidden sm:flex text-[11px] text-emerald-300 font-semibold items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span> Disponibilidad en Tiempo Real conectada al Mostrador Físico</p>
         </div>
       </div>
-      <!-- Selector de Farmacia / Sucursal Activa (solo visible si hay múltiples sucursales sin enlace directo) -->
-      <div id="app-pharmacy-selector-wrap" class="hidden items-center gap-1.5 bg-slate-800/90 border border-teal-500/40 px-2.5 py-1 rounded-xl">
-        <span class="text-xs">🏥</span>
+      <!-- Selector de Farmacia / Sucursal Activa con Sector (siempre visible al haber farmacias) -->
+      <div id="app-pharmacy-selector-wrap" class="hidden items-center gap-1.5 bg-slate-800/90 border border-teal-400/60 px-2.5 py-1.5 rounded-xl shadow-xs">
+        <span class="text-xs">📍</span>
         <select
           id="app-pharmacy-select"
           onchange="onAppPharmacyChange(this.value)"
-          title="Seleccionar farmacia o sucursal"
-          class="bg-transparent text-xs font-extrabold text-teal-200 focus:outline-none cursor-pointer max-w-[180px] sm:max-w-[230px]"
+          title="Seleccionar farmacia o sucursal por sector"
+          class="bg-transparent text-xs font-extrabold text-teal-200 focus:outline-none cursor-pointer max-w-[200px] sm:max-w-[280px]"
         >
           <option value="1" class="bg-slate-900 text-white">Cargando farmacias...</option>
         </select>
@@ -531,6 +543,17 @@
          MÓDULO 1: APP CLIENTE (INTERFAZ PACIENTE MOBILE-FIRST)
          =================================================================== -->
     <section id="module-app" class="space-y-4 pb-24">
+      <!-- SELECTOR VISUAL DE FARMACIAS Y SECTORES (muestra todas las farmacias disponibles y su sector) -->
+      <div id="app-branches-cards-bar" class="hidden bg-white rounded-2xl border border-teal-200 shadow-xs p-3 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-black uppercase tracking-wider text-teal-900 flex items-center gap-1.5">
+            <span>🏥</span> <span>Selecciona la farmacia / sector más conveniente</span>
+          </span>
+          <span id="app-branches-count-badge" class="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-extrabold"></span>
+        </div>
+        <div id="app-branches-cards-list" class="flex items-stretch gap-2 overflow-x-auto pb-1"></div>
+      </div>
+
       <!-- BARRA SUPERIOR COMPACTA: INFORMACIÓN DE FARMACIA, HORARIO, CONSULTAR Y WHATSAPP -->
       <div id="app-pharmacy-info-bar" class="bg-white rounded-2xl border border-slate-200 shadow-xs px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700">
@@ -1211,7 +1234,7 @@
   <!-- TOAST NOTIFICATION -->
   <div id="toast-container" class="fixed top-16 right-4 z-50 space-y-2 pointer-events-none"></div>
 
-    <script src="/app.js?v=20261228e"></script>
+    <script src="/app.js?v=20261228f"></script>
 
 <script>
 let pwaDeferredPrompt = null;
@@ -1835,7 +1858,7 @@ function dismissPwaBanner() {
                 <span class="px-2 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">Oficial <span class="app-dynamic-pharmacy-name">FarmaSys</span></span>
               </div>
               <p id="tracking-courier-vehicle" class="text-[11px] text-slate-600 font-semibold mt-0.5">Motocicleta Honda C-90 (Placa K-084213)</p>
-              <p id="tracking-destination-address" class="text-[10px] text-teal-800 font-bold mt-0.5">📍 Destino: Calle Francisco Prats Ramírez #14</p>
+              <p id="tracking-destination-address" class="text-[10px] text-teal-800 font-bold mt-0.5">📍 Destino: Dirección de entrega del pedido</p>
             </div>
           </div>
 
@@ -1946,7 +1969,7 @@ function dismissPwaBanner() {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block font-bold text-slate-700 mb-1">Usuario de Repartidor *</label>
-            <input id="courier-login-username" type="text" required placeholder="Ej. pedro.delivery" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono font-bold" />
+            <input id="courier-login-username" type="text" required placeholder="Ej. repartidor.sucursal" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-mono font-bold" />
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">Clave de Acceso *</label>

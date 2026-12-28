@@ -146,9 +146,12 @@ async function initAppPharmacies() {
 
     const selWrap = document.getElementById('app-pharmacy-selector-wrap');
     const sel = document.getElementById('app-pharmacy-select');
-    const hasExplicitTarget = (!isNaN(paramFid) && paramFid > 0) || Boolean(paramCode);
+    const loginSelWrap = document.getElementById('app-login-pharmacy-wrap');
+    const loginSel = document.getElementById('app-login-pharmacy-select');
+
+    // Mostrar siempre el selector de farmacia con su sector cuando haya farmacias disponibles
     if (selWrap) {
-      if (list.length > 1 && !hasExplicitTarget) {
+      if (list.length >= 1) {
         selWrap.classList.remove('hidden');
         selWrap.classList.add('flex');
       } else {
@@ -156,20 +159,94 @@ async function initAppPharmacies() {
         selWrap.classList.remove('flex');
       }
     }
-    if (sel) {
-      if (list.length === 0) {
-        sel.innerHTML = '<option value="1" class="bg-slate-900 text-white">Sin farmacias registradas</option>';
+    if (loginSelWrap) {
+      if (list.length >= 1) {
+        loginSelWrap.classList.remove('hidden');
       } else {
-        sel.innerHTML = list.map((p) => {
-          const label = p.ciudad_sector ? `${p.nombre} (${p.ciudad_sector})` : p.nombre;
-          return `<option value="${p.id}" class="bg-slate-900 text-white">${label}</option>`;
-        }).join('');
-        sel.value = String(getActiveAppPharmacyId());
+        loginSelWrap.classList.add('hidden');
       }
     }
+
+    const populateSelect = (selectEl, darkOption) => {
+      if (!selectEl) return;
+      selectEl.innerHTML = '';
+      if (list.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '1';
+        if (darkOption) opt.className = 'bg-slate-900 text-white';
+        opt.textContent = 'Sin farmacias registradas';
+        selectEl.appendChild(opt);
+      } else {
+        list.forEach((p) => {
+          const opt = document.createElement('option');
+          opt.value = String(p.id);
+          if (darkOption) opt.className = 'bg-slate-900 text-white';
+          const sectorTxt = (p.ciudad_sector || '').trim();
+          opt.textContent = sectorTxt ? `${p.nombre} — 📍 ${sectorTxt}` : p.nombre;
+          selectEl.appendChild(opt);
+        });
+        selectEl.value = String(getActiveAppPharmacyId());
+      }
+    };
+
+    populateSelect(sel, true);
+    populateSelect(loginSel, false);
+    renderAppBranchesCardsBar();
   } catch (e) {
     console.warn('Error cargando farmacias en App:', e);
   }
+}
+
+function renderAppBranchesCardsBar() {
+  const bar = document.getElementById('app-branches-cards-bar');
+  const listEl = document.getElementById('app-branches-cards-list');
+  const countBadge = document.getElementById('app-branches-count-badge');
+  if (!bar || !listEl) return;
+
+  const list = state.pharmacies || [];
+  if (!list.length) {
+    bar.classList.add('hidden');
+    return;
+  }
+
+  bar.classList.remove('hidden');
+  if (countBadge) {
+    countBadge.textContent = list.length === 1 ? '1 sucursal disponible' : `${list.length} sucursales disponibles`;
+  }
+
+  const activeId = getActiveAppPharmacyId();
+  listEl.innerHTML = '';
+  list.forEach((p) => {
+    const isActive = Number(p.id) === Number(activeId);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.onclick = () => onAppPharmacyChange(p.id);
+    btn.className = isActive
+      ? 'shrink-0 text-left px-3.5 py-2 rounded-xl bg-teal-600 text-white border-2 border-teal-700 shadow-sm transition cursor-pointer min-w-[190px]'
+      : 'shrink-0 text-left px-3.5 py-2 rounded-xl bg-slate-50 hover:bg-teal-50 text-slate-800 border border-slate-200 hover:border-teal-400 transition cursor-pointer min-w-[190px]';
+
+    const top = document.createElement('div');
+    top.className = 'flex items-center justify-between gap-2';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'font-extrabold text-xs truncate';
+    nameEl.textContent = `🏥 ${p.nombre}`;
+    top.appendChild(nameEl);
+
+    if (isActive) {
+      const badge = document.createElement('span');
+      badge.className = 'px-1.5 py-0.2 rounded-full bg-white/20 text-white text-[9px] font-black shrink-0';
+      badge.textContent = '✓ Activa';
+      top.appendChild(badge);
+    }
+
+    const sectorEl = document.createElement('p');
+    sectorEl.className = isActive ? 'text-[11px] font-bold text-teal-100 mt-0.5 truncate' : 'text-[11px] font-bold text-teal-700 mt-0.5 truncate';
+    sectorEl.textContent = `📍 Sector: ${(p.ciudad_sector || p.direccion || 'Principal').trim()}`;
+
+    btn.appendChild(top);
+    btn.appendChild(sectorEl);
+    listEl.appendChild(btn);
+  });
 }
 
 async function onAppPharmacyChange(newVal) {
@@ -179,10 +256,19 @@ async function onAppPharmacyChange(newVal) {
   state.activePharmacyId = newFid;
   localStorage.setItem('farmasys_app_pharmacy_id', String(newFid));
 
+  const sel = document.getElementById('app-pharmacy-select');
+  if (sel) sel.value = String(newFid);
+  const loginSel = document.getElementById('app-login-pharmacy-select');
+  if (loginSel) loginSel.value = String(newFid);
+  renderAppBranchesCardsBar();
+
   loadAppCartFromStorage();
   renderCartDrawerItems();
   const ph = (state.pharmacies || []).find((p) => Number(p.id) === newFid);
-  if (ph) showToast(`Farmacia seleccionada: ${ph.nombre}`, 'success');
+  if (ph) {
+    const sec = ph.ciudad_sector ? ` (${ph.ciudad_sector})` : '';
+    showToast(`Farmacia seleccionada: ${ph.nombre}${sec}`, 'success');
+  }
 
   try {
     const url = new URL(window.location.href);
@@ -193,6 +279,8 @@ async function onAppPharmacyChange(newVal) {
   await fetchAndApplyLivePharmacyConfig();
   await refreshAllData();
   refreshActiveOrderBanner();
+  if (typeof loadBuyAgainStrip === 'function') loadBuyAgainStrip();
+  if (typeof loadFamiliaDavalsiPoints === 'function') loadFamiliaDavalsiPoints();
 }
 
 function formatRD(amount) {
@@ -2384,7 +2472,15 @@ function applyPatientAppServiceConfig(cfg) {
   const hdrName = document.getElementById('app-header-pharmacy-name');
   if (hdrName) hdrName.textContent = phName.toUpperCase();
   const infoAddr = document.getElementById('app-info-address');
-  if (infoAddr) infoAddr.textContent = cfg.direccion || cfg.ciudad_sector || 'Sucursal Principal';
+  if (infoAddr) {
+    const sec = (cfg.ciudad_sector || '').trim();
+    const dir = (cfg.direccion || '').trim();
+    if (sec && dir && dir.toLowerCase() !== sec.toLowerCase()) {
+      infoAddr.textContent = `${sec} • ${dir}`;
+    } else {
+      infoAddr.textContent = sec || dir || 'Sucursal Principal';
+    }
+  }
   const infoPhone = document.getElementById('app-info-phone');
   if (infoPhone) infoPhone.textContent = cfg.telefono || 'Consultar';
   const infoPhoneLink = document.getElementById('app-info-phone-link');

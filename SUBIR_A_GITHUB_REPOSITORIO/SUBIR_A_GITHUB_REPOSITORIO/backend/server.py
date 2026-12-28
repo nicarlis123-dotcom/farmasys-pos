@@ -459,6 +459,23 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "trial_balance": balance})
                 return
 
+            if path == "/api/branches/linked":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                linked = db.get_linked_branches(farmacia_id)
+                self._send_json(200, {"ok": True, **linked})
+                return
+
+            if path == "/api/branches/stock-check":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                q_str = query.get("q", [""])[0]
+                branches_stock = db.check_linked_branches_stock(farmacia_id, q_str)
+                self._send_json(200, {"ok": True, "query": q_str, "branches": branches_stock})
+                return
+
             if path == "/api/inventory/lots":
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 if not self._require_pharmacy_auth(farmacia_id):
@@ -472,7 +489,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                             rows = conn.execute(
                                 """
                                 SELECT id, producto_id, numero_lote, fecha_vencimiento, cantidad_disponible
-                                FROM lotes_inventario
+                                FROM inventario_lotes
                                 WHERE farmacia_id = ? AND producto_id = ? AND cantidad_disponible > 0
                                 ORDER BY fecha_vencimiento ASC, id ASC
                                 """,
@@ -482,7 +499,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                             rows = conn.execute(
                                 """
                                 SELECT id, producto_id, numero_lote, fecha_vencimiento, cantidad_disponible
-                                FROM lotes_inventario
+                                FROM inventario_lotes
                                 WHERE farmacia_id = ? AND cantidad_disponible > 0
                                 ORDER BY fecha_vencimiento ASC, id ASC
                                 """,
@@ -1449,21 +1466,70 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/pharmacy/delete":
-                current_user = self._get_authenticated_user()
-                if (
-                    not current_user
-                    or current_user.get("read_only")
-                    or current_user.get("role") not in ("ROL_ADMIN_CAJA", "ADMIN", "SUPERADMIN")
-                ):
-                    self._send_json(401, {"ok": False, "error": "Inicie sesión como Administrador para eliminar una farmacia."})
-                    return
-                staff_role = str(current_user.get("staff_role") or "ADMINISTRADOR").upper()
-                if staff_role not in ("ADMINISTRADOR", "ADMIN", "SUPERADMIN", "DUENO", "DUEÑO"):
-                    self._send_json(403, {"ok": False, "error": "Solo el Administrador puede eliminar farmacias."})
-                    return
                 farmacia_id = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(farmacia_id):
+                    return
                 deleted_info = db.delete_pharmacy(farmacia_id)
                 self._send_json(200, {"ok": True, "deleted": deleted_info})
+                return
+
+            if path == "/api/branches/create-linked":
+                current_fid = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(current_fid):
+                    return
+                res = db.create_linked_branch(current_fid, body)
+                self._send_json(201, {"ok": True, **res})
+                return
+
+            if path == "/api/branches/link":
+                current_fid = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(current_fid):
+                    return
+                target_fid = int(body.get("target_farmacia_id", 0) or 0)
+                target_user = str(body.get("target_username", "")).strip()
+                target_pass = str(body.get("target_clave_acceso", "")).strip()
+                res = db.link_existing_branch(current_fid, target_fid, target_user, target_pass)
+                self._send_json(200, {"ok": True, **res})
+                return
+
+            if path == "/api/branches/unlink":
+                current_fid = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(current_fid):
+                    return
+                target_fid = int(body.get("target_farmacia_id", current_fid) or current_fid)
+                res = db.unlink_branch(current_fid, target_fid)
+                self._send_json(200, {"ok": True, **res})
+                return
+
+            if path == "/api/branches/switch":
+                current_fid = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(current_fid):
+                    return
+                target_fid = int(body.get("target_farmacia_id", 0) or 0)
+                if target_fid <= 0 or not db.are_branches_linked(current_fid, target_fid):
+                    self._send_json(
+                        403,
+                        {"ok": False, "error": "Acceso denegado: la sucursal destino no está vinculada a tu grupo de sucursales."},
+                    )
+                    return
+                target_cfg = db.get_pharmacy_config(target_fid)
+                if not target_cfg:
+                    self._send_json(404, {"ok": False, "error": "Sucursal destino no encontrada."})
+                    return
+                cur_user = self._get_authenticated_user() or {}
+                admin_user = str(target_cfg.get("usuario_admin") or cur_user.get("username") or "admin")
+                target_cfg["usuario_actual"] = admin_user
+                target_cfg["rol_actual"] = "ADMINISTRADOR"
+                jwt_payload = {
+                    "sub": str(target_fid),
+                    "farmacia_id": target_fid,
+                    "username": admin_user,
+                    "role": "ROL_ADMIN_CAJA",
+                    "staff_role": "ADMINISTRADOR",
+                    "rol_actual": "ADMINISTRADOR",
+                }
+                new_token = SimpleJWT.encode(jwt_payload, expires_in=86400 * 7)
+                self._send_json(200, {"ok": True, "token": new_token, "pharmacy": target_cfg})
                 return
 
             if path == "/api/staff":
@@ -1655,17 +1721,14 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 if not self._require_pharmacy_auth(farmacia_id):
                     return
                 res = db.create_caja_arqueo_corte(farmacia_id=farmacia_id, data=body)
+                if isinstance(res, dict) and "ok" not in res:
+                    res = {"ok": True, **res}
                 self._send_json(200, res)
                 return
 
             if path in ("/api/admin/users", "/api/staff/save-user"):
                 farmacia_id = safe_farmacia_id(body, 1)
-                current_user = self._get_authenticated_user()
-                actor_role = str(body.get("actor_role", "")).upper()
-                if not actor_role and current_user:
-                    actor_role = str(current_user.get("role") or current_user.get("rol") or "").upper()
-                if actor_role not in ("ADMINISTRADOR", "ROL_ADMIN_CAJA", "ADMIN"):
-                    self._send_json(403, {"ok": False, "error": "Acceso denegado: Se requiere rol ROL_ADMIN_CAJA para gestionar personal y permisos."})
+                if not self._require_admin_role(farmacia_id):
                     return
                 user_res = db.save_staff_user(farmacia_id=farmacia_id, data=body)
                 self._send_json(200, {"ok": True, "user": user_res})
@@ -1673,6 +1736,8 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path in ("/api/admin/users/delete", "/api/staff/delete-user"):
                 farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_admin_role(farmacia_id):
+                    return
                 staff_id = int(body.get("staff_id", body.get("user_id", 0)))
                 db.delete_seller(farmacia_id, staff_id)
                 self._send_json(200, {"ok": True, "mensaje": "Usuario eliminado correctamente."})

@@ -806,95 +806,405 @@ async function confirmDeleteCurrentPharmacy() {
   logoutPharmacy();
 }
 
-async function renderOtherPharmaciesManager() {
-  const wrap = document.getElementById('other-pharmacies-manage-wrap');
-  const listEl = document.getElementById('other-pharmacies-manage-list');
-  const current = sysState.authenticatedPharmacy;
-  if (!wrap || !listEl || !current) return;
+/* =========================================================================
+   SUCURSALES VINCULADAS DEL MISMO DUEÑO (BASES DE DATOS INDEPENDIENTES)
+   ========================================================================= */
 
-  const role = String(current.rol_actual || 'ADMINISTRADOR').toUpperCase();
-  if (role === 'VENDEDOR' || role === 'CAJERO') {
-    wrap.classList.add('hidden');
-    return;
-  }
+let _branchStockTimer = null;
 
+async function loadLinkedBranches(fid) {
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+  const activeId = fid || f.id;
   try {
-    const res = await fetch('/api/pharmacies');
-    const data = await res.json();
-    const all = (data && data.ok && Array.isArray(data.pharmacies)) ? data.pharmacies : [];
-    sysState.pharmacies = all;
-    const others = all.filter((p) => Number(p.id) !== Number(current.id));
-    if (!others.length) {
-      wrap.classList.add('hidden');
-      listEl.innerHTML = '';
-      return;
+    const [resLinked, resAll] = await Promise.all([
+      fetch(`/api/branches/linked?farmacia_id=${activeId}`),
+      fetch('/api/pharmacies'),
+    ]);
+    const dataLinked = await resLinked.json();
+    const dataAll = await resAll.json();
+    const branches = (dataLinked && dataLinked.ok && Array.isArray(dataLinked.branches)) ? dataLinked.branches : [];
+    const allPharmacies = (dataAll && dataAll.ok && Array.isArray(dataAll.pharmacies)) ? dataAll.pharmacies : [];
+    sysState.linkedBranches = branches;
+    sysState.pharmacies = allPharmacies;
+
+    const role = String(f.rol_actual || 'ADMINISTRADOR').toUpperCase();
+    const isAdmin = role !== 'VENDEDOR' && role !== 'CAJERO';
+
+    // 1. Switcher rápido en el header (solo Admin y cuando hay >= 2 sucursales vinculadas)
+    const switchWrap = document.getElementById('sys-linked-branch-switcher-wrap');
+    const switchSel = document.getElementById('sys-linked-branch-select');
+    if (switchWrap && switchSel) {
+      if (isAdmin && branches.length > 1) {
+        switchWrap.classList.remove('hidden');
+        switchWrap.classList.add('flex');
+        switchSel.innerHTML = '';
+        branches.forEach((b) => {
+          const opt = document.createElement('option');
+          opt.value = String(b.id);
+          opt.className = 'bg-slate-900 text-white';
+          opt.textContent = b.ciudad_sector ? `${b.nombre} (${b.ciudad_sector})` : b.nombre;
+          if (Number(b.id) === Number(activeId)) opt.selected = true;
+          switchSel.appendChild(opt);
+        });
+      } else {
+        switchWrap.classList.add('hidden');
+        switchWrap.classList.remove('flex');
+      }
     }
 
-    wrap.classList.remove('hidden');
-    listEl.innerHTML = '';
-    others.forEach((p) => {
-      const row = document.createElement('div');
-      row.className = 'p-3 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2';
+    // 2. Botón en POS para consultar stock en otras sucursales (Admin y Vendedor cuando hay >= 2 vinculadas)
+    const stockBtn = document.getElementById('btn-pos-branch-stock');
+    if (stockBtn) {
+      if (branches.length > 1) {
+        stockBtn.classList.remove('hidden');
+        stockBtn.classList.add('inline-flex');
+      } else {
+        stockBtn.classList.add('hidden');
+        stockBtn.classList.remove('inline-flex');
+      }
+    }
 
-      const info = document.createElement('div');
-      info.className = 'min-w-0';
-      const title = document.createElement('p');
-      title.className = 'text-xs font-extrabold text-slate-900 truncate';
-      title.textContent = p.nombre || `Farmacia #${p.id}`;
-      const sub = document.createElement('p');
-      sub.className = 'text-[11px] text-slate-500 truncate';
-      sub.textContent = `${p.ciudad_sector || 'Sin sector'} • ${p.codigo || 'ID ' + p.id}`;
-      info.appendChild(title);
-      info.appendChild(sub);
+    // 3. Lista en Configuración -> Sucursales Vinculadas
+    const listEl = document.getElementById('linked-branches-list');
+    if (listEl) {
+      if (branches.length <= 1) {
+        listEl.innerHTML = '<p class="text-slate-500 text-xs bg-slate-50 border border-slate-200 rounded-xl p-3">Esta sucursal aún no tiene otras sucursales vinculadas. Crea una nueva sucursal o vincula una existente abajo.</p>';
+      } else {
+        listEl.innerHTML = '';
+        branches.forEach((b) => {
+          const row = document.createElement('div');
+          row.className = b.is_current
+            ? 'p-3 rounded-2xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-2'
+            : 'p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2';
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'shrink-0 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-[11px] shadow-xs transition cursor-pointer';
-      btn.textContent = '🗑️ Eliminar';
-      btn.onclick = () => confirmDeleteOtherPharmacy(p.id, p.nombre || `Farmacia #${p.id}`);
+          const info = document.createElement('div');
+          info.className = 'min-w-0';
+          const title = document.createElement('p');
+          title.className = 'font-extrabold text-slate-900 text-xs';
+          title.textContent = b.is_current ? `✅ ${b.nombre} (Sucursal actual)` : `🏢 ${b.nombre}`;
+          const sub = document.createElement('p');
+          sub.className = 'text-[11px] text-slate-500';
+          sub.textContent = `📍 ${b.ciudad_sector || 'Sin sector'} • ${b.codigo || ''}`;
+          info.appendChild(title);
+          info.appendChild(sub);
 
-      row.appendChild(info);
-      row.appendChild(btn);
-      listEl.appendChild(row);
-    });
+          const actions = document.createElement('div');
+          actions.className = 'flex items-center gap-1.5 shrink-0';
+          if (!b.is_current && isAdmin) {
+            const btnGo = document.createElement('button');
+            btnGo.type = 'button';
+            btnGo.className = 'px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[11px] cursor-pointer';
+            btnGo.textContent = '🔄 Cambiar aquí';
+            btnGo.onclick = () => switchToLinkedBranch(b.id);
+
+            const btnUnlink = document.createElement('button');
+            btnUnlink.type = 'button';
+            btnUnlink.className = 'px-2.5 py-1.5 rounded-xl bg-slate-200 hover:bg-rose-100 text-slate-700 hover:text-rose-800 font-bold text-[11px] cursor-pointer';
+            btnUnlink.textContent = 'Desvincular';
+            btnUnlink.onclick = () => confirmUnlinkBranch(b.id, b.nombre);
+
+            actions.appendChild(btnGo);
+            actions.appendChild(btnUnlink);
+          }
+
+          row.appendChild(info);
+          row.appendChild(actions);
+          listEl.appendChild(row);
+        });
+      }
+    }
+
+    // 4. Poblar selector de "Vincular Otra Farmacia Mia Ya Creada"
+    const linkSel = document.getElementById('lb-link-target-select');
+    if (linkSel) {
+      const linkedIds = new Set(branches.map((b) => Number(b.id)));
+      const candidates = allPharmacies.filter((p) => !linkedIds.has(Number(p.id)));
+      linkSel.innerHTML = '';
+      if (!candidates.length) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '(No hay otras farmacias sin vincular)';
+        linkSel.appendChild(opt);
+      } else {
+        candidates.forEach((p) => {
+          const opt = document.createElement('option');
+          opt.value = String(p.id);
+          opt.textContent = p.ciudad_sector ? `${p.nombre} • ${p.ciudad_sector}` : p.nombre;
+          linkSel.appendChild(opt);
+        });
+      }
+    }
   } catch (err) {
-    console.error('Error cargando otras farmacias:', err);
+    console.warn('Error cargando sucursales vinculadas:', err);
   }
 }
 
-async function confirmDeleteOtherPharmacy(targetId, targetName) {
+async function switchToLinkedBranch(targetVal) {
   const f = sysState.authenticatedPharmacy;
-  if (!f) return;
-  const role = String(f.rol_actual || 'ADMINISTRADOR').toUpperCase();
-  if (role === 'VENDEDOR' || role === 'CAJERO') {
-    showToast('Solo el Administrador puede eliminar farmacias.', 'error');
-    return;
-  }
-  const ok = window.confirm(
-    `⚠️ ¿Eliminar permanentemente la farmacia antigua "${targetName}"?\n\nTu farmacia actual ("${f.nombre}") permanecerá intacta y será la disponible en el sistema y la App.`
-  );
-  if (!ok) return;
-
+  const targetId = parseInt(targetVal, 10);
+  if (!f || !targetId || Number(targetId) === Number(f.id)) return;
   try {
-    const res = await fetch('/api/pharmacy/delete', {
+    const res = await fetch('/api/branches/switch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ farmacia_id: Number(targetId) }),
+      body: JSON.stringify({ farmacia_id: f.id, target_farmacia_id: targetId }),
     });
     const data = await res.json();
     if (!data.ok) {
-      showToast(data.error || 'No se pudo eliminar la farmacia.', 'error');
+      showToast(data.error || 'No se pudo cambiar de sucursal.', 'error');
+      await loadLinkedBranches(f.id);
       return;
     }
-    showToast(`✅ Farmacia "${targetName}" eliminada permanentemente.`);
-    await renderOtherPharmaciesManager();
+    enterAuthenticatedWorkspace(data.pharmacy, data.token);
+    showToast(`🏢 Cambiaste a ${data.pharmacy.nombre} (${data.pharmacy.ciudad_sector || 'Sucursal'}) sin volver a iniciar sesión.`);
   } catch (err) {
-    showToast('Error de conexión al eliminar la farmacia.', 'error');
+    showToast('Error de conexión al cambiar de sucursal.', 'error');
   }
 }
 
-window.confirmDeleteOtherPharmacy = confirmDeleteOtherPharmacy;
-window.renderOtherPharmaciesManager = renderOtherPharmaciesManager;
+async function submitCreateLinkedBranch(event) {
+  if (event) event.preventDefault();
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+
+  const nombre = (document.getElementById('lb-new-name')?.value || '').trim();
+  const sector = (document.getElementById('lb-new-sector')?.value || '').trim();
+  const direccion = (document.getElementById('lb-new-address')?.value || '').trim() || sector;
+  const telefono = (document.getElementById('lb-new-phone')?.value || '').trim();
+  const username = (document.getElementById('lb-new-user')?.value || '').trim();
+  const clave = (document.getElementById('lb-new-pass')?.value || '').trim();
+
+  if (!nombre || !sector || !username || !clave) {
+    showToast('Completa nombre, sector, usuario y clave de la nueva sucursal.', 'error');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/branches/create-linked', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: f.id,
+        nombre: nombre,
+        ciudad_sector: sector,
+        direccion: direccion,
+        telefono: telefono || '809-555-0000',
+        telefono_whatsapp: (telefono || '18095550000').replace(/\D/g, ''),
+        usuario_admin: username,
+        clave_acceso: clave,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showToast(data.error || 'No se pudo crear la sucursal vinculada.', 'error');
+      return;
+    }
+    ['lb-new-name', 'lb-new-sector', 'lb-new-address', 'lb-new-phone', 'lb-new-user', 'lb-new-pass'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const det = document.getElementById('details-create-linked-branch');
+    if (det) det.open = false;
+    showToast(`✅ Sucursal "${nombre}" creada con base de datos propia y vinculada a tu cuenta.`);
+    await loadLinkedBranches(f.id);
+  } catch (err) {
+    showToast('Error de conexión al crear sucursal vinculada.', 'error');
+  }
+}
+
+async function submitLinkExistingBranch(event) {
+  if (event) event.preventDefault();
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+  const targetId = parseInt(document.getElementById('lb-link-target-select')?.value || '0', 10);
+  const targetUser = (document.getElementById('lb-link-user')?.value || '').trim();
+  const targetPass = (document.getElementById('lb-link-pass')?.value || '').trim();
+
+  if (!targetId || !targetUser || !targetPass) {
+    showToast('Selecciona la otra sucursal e ingresa su usuario y clave de Administrador.', 'error');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/branches/link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: f.id,
+        target_farmacia_id: targetId,
+        target_username: targetUser,
+        target_clave_acceso: targetPass,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showToast(data.error || 'Credenciales incorrectas o no se pudo vincular.', 'error');
+      return;
+    }
+    const uEl = document.getElementById('lb-link-user');
+    const pEl = document.getElementById('lb-link-pass');
+    if (uEl) uEl.value = '';
+    if (pEl) pEl.value = '';
+    const det = document.getElementById('details-link-existing-branch');
+    if (det) det.open = false;
+    showToast(`🔗 Sucursal "${data.linked_branch?.nombre || ''}" vinculada correctamente.`);
+    await loadLinkedBranches(f.id);
+  } catch (err) {
+    showToast('Error de conexión al vincular sucursal.', 'error');
+  }
+}
+
+async function confirmUnlinkBranch(targetId, targetName) {
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+  if (!window.confirm(`¿Desvincular "${targetName}" de tu grupo de sucursales?\n\nNingún dato ni medicamento se borrará; simplemente volverá a requerir inicio de sesión independiente.`)) {
+    return;
+  }
+  try {
+    const res = await fetch('/api/branches/unlink', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ farmacia_id: f.id, target_farmacia_id: Number(targetId) }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showToast(data.error || 'No se pudo desvincular.', 'error');
+      return;
+    }
+    showToast(`Sucursal "${targetName}" desvinculada.`);
+    await loadLinkedBranches(f.id);
+  } catch (err) {
+    showToast('Error de conexión al desvincular sucursal.', 'error');
+  }
+}
+
+function openBranchStockModal(initialQuery = '') {
+  const inp = document.getElementById('branch-stock-query');
+  if (inp) {
+    const posSearch = document.getElementById('pos-barcode-input')?.value?.trim() || '';
+    inp.value = initialQuery || posSearch || '';
+  }
+  showModal('branch-stock-modal');
+  runBranchStockSearch();
+  setTimeout(() => inp?.focus(), 80);
+}
+
+function closeBranchStockModal() {
+  hideModal('branch-stock-modal');
+}
+
+function runBranchStockSearch() {
+  clearTimeout(_branchStockTimer);
+  _branchStockTimer = setTimeout(_executeBranchStockSearch, 150);
+}
+
+async function _executeBranchStockSearch() {
+  const f = sysState.authenticatedPharmacy;
+  const container = document.getElementById('branch-stock-results');
+  if (!f || !container) return;
+  const q = (document.getElementById('branch-stock-query')?.value || '').trim();
+
+  container.innerHTML = '<p class="text-center text-slate-400 py-6">Consultando stock en tus otras sucursales...</p>';
+  try {
+    const res = await fetch(`/api/branches/stock-check?farmacia_id=${f.id}&q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    if (!data.ok) {
+      container.innerHTML = `<p class="text-center text-rose-600 py-6 font-bold">${data.error || 'No se pudo consultar.'}</p>`;
+      return;
+    }
+    const list = data.branches || [];
+    if (!list.length) {
+      container.innerHTML = '<p class="text-center text-slate-500 py-6">No tienes otras sucursales vinculadas. Vincula tus sucursales en <strong>Configuración → Sucursales Vinculadas</strong>.</p>';
+      return;
+    }
+
+    container.innerHTML = '';
+    list.forEach((b) => {
+      const card = document.createElement('div');
+      card.className = 'rounded-2xl border border-slate-200 bg-slate-50/70 overflow-hidden';
+
+      const hdr = document.createElement('div');
+      hdr.className = 'px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2';
+      const titleDiv = document.createElement('div');
+      const hTitle = document.createElement('p');
+      hTitle.className = 'font-extrabold text-xs';
+      hTitle.textContent = `🏢 ${b.nombre} • 📍 ${b.ciudad_sector || 'Sin sector'}`;
+      const hSub = document.createElement('p');
+      hSub.className = 'text-[10px] text-teal-300';
+      hSub.textContent = b.telefono ? `📞 ${b.telefono}` : 'Base de datos independiente';
+      titleDiv.appendChild(hTitle);
+      titleDiv.appendChild(hSub);
+      hdr.appendChild(titleDiv);
+
+      const waDigits = String(b.telefono_whatsapp || b.telefono || '').replace(/\D/g, '');
+      if (waDigits) {
+        const waBtn = document.createElement('a');
+        const msg = encodeURIComponent(`Hola ${b.nombre}, desde ${f.nombre} consultamos disponibilidad de: ${q || 'un medicamento'}. ¿Nos lo pueden reservar?`);
+        waBtn.href = `https://wa.me/${waDigits}?text=${msg}`;
+        waBtn.target = '_blank';
+        waBtn.className = 'px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[10px]';
+        waBtn.textContent = '💬 Pedir por WhatsApp';
+        hdr.appendChild(waBtn);
+      }
+      card.appendChild(hdr);
+
+      const body = document.createElement('div');
+      body.className = 'p-3 space-y-2';
+      if (!b.matches || !b.matches.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-slate-400 text-center py-2 text-[11px]';
+        empty.textContent = q
+          ? `Sin existencias disponibles para "${q}" en esta sucursal.`
+          : 'Sin medicamentos con stock disponible en esta sucursal.';
+        body.appendChild(empty);
+      } else {
+        b.matches.forEach((m) => {
+          const item = document.createElement('div');
+          item.className = 'p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2';
+          const left = document.createElement('div');
+          left.className = 'min-w-0';
+          const mName = document.createElement('p');
+          mName.className = 'font-extrabold text-slate-900 text-xs truncate';
+          mName.textContent = `${m.nombre_comercial}${m.concentracion ? ' ' + m.concentracion : ''} (${m.unidad_minima_nombre})`;
+          const mSub = document.createElement('p');
+          mSub.className = 'text-[11px] text-slate-500 truncate';
+          mSub.textContent = `${m.principio_activo || ''} • 📍 ${m.ubicacion_anaquel || 'Anaquel'}`;
+          left.appendChild(mName);
+          left.appendChild(mSub);
+
+          const right = document.createElement('div');
+          right.className = 'text-right shrink-0';
+          const stkBadge = document.createElement('span');
+          stkBadge.className = 'inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-black text-[11px]';
+          stkBadge.textContent = `📦 ${m.stock_total_unidades} u.${m.cajas_disponibles > 0 ? ' (' + m.cajas_disponibles + ' cj)' : ''}`;
+          const priceEl = document.createElement('p');
+          priceEl.className = 'text-[11px] font-bold text-slate-700 mt-0.5';
+          priceEl.textContent = formatRD(m.precio_base);
+          right.appendChild(stkBadge);
+          right.appendChild(priceEl);
+
+          item.appendChild(left);
+          item.appendChild(right);
+          body.appendChild(item);
+        });
+      }
+      card.appendChild(body);
+      container.appendChild(card);
+    });
+  } catch (err) {
+    container.innerHTML = '<p class="text-center text-rose-600 py-6 font-bold">Error de conexión al consultar otras sucursales.</p>';
+  }
+}
+
+window.loadLinkedBranches = loadLinkedBranches;
+window.switchToLinkedBranch = switchToLinkedBranch;
+window.submitCreateLinkedBranch = submitCreateLinkedBranch;
+window.submitLinkExistingBranch = submitLinkExistingBranch;
+window.confirmUnlinkBranch = confirmUnlinkBranch;
+window.openBranchStockModal = openBranchStockModal;
+window.closeBranchStockModal = closeBranchStockModal;
+window.runBranchStockSearch = runBranchStockSearch;
 
 /* =========================================================================
    NAVEGACIÓN DE MÓDULOS Y CARGA DE DATOS DE LA FARMACIA AUTENTICADA
@@ -1137,6 +1447,7 @@ async function refreshPharmacyWorkspace() {
     loadSysWhatsAppLogs(fid),
     loadAndRenderComparativeStats(fid),
     loadPromotionalKits(fid),
+    loadLinkedBranches(fid),
   ]);
 }
 
@@ -1345,11 +1656,19 @@ function handlePosSearchInput(val) {
   });
 
   if (!matches.length) {
+    const hasLinked = (sysState.linkedBranches || []).length > 1;
     dropdown.innerHTML = `
       <div class="p-4 text-center text-xs text-slate-500 font-medium">
         No se encontró ningún medicamento o mercancía con "<strong>${q}</strong>".
-        <div class="mt-2.5">
-          <button type="button" onclick="openNewProductModal()" class="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow-xs">
+        <div class="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+          ${
+            hasLinked
+              ? `<button type="button" onclick="openBranchStockModal('${escapeQuote(q)}')" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-xs cursor-pointer">
+                  🏪 Buscar "${q}" en otra sucursal
+                </button>`
+              : ''
+          }
+          <button type="button" onclick="openNewProductModal()" class="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow-xs cursor-pointer">
             ➕ Registrar "${q}" en el Sistema
           </button>
         </div>
@@ -1456,7 +1775,11 @@ function handlePosSearchInput(val) {
               <!-- e) Stock disponible -->
               ${
                 stock <= 0
-                  ? `<span class="font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">Sin stock</span>`
+                  ? `<span class="font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">Sin stock</span>${
+                      (sysState.linkedBranches || []).length > 1
+                        ? `<button type="button" onclick="event.stopPropagation(); openBranchStockModal('${escapeQuote(p.nombre_comercial || '')}')" class="px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[10px] cursor-pointer">🏪 Ver en otra sucursal</button>`
+                        : ''
+                    }`
                   : isLowStock
                   ? `<span class="font-black text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">⚠️ Stock: ${stock}</span>`
                   : `<span class="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">📦 Stock: ${stock}</span>`
@@ -4075,7 +4398,6 @@ async function loadSysWhatsAppLogs(fid) {
   // Card Farmacia Actual (UUID y nombre)
   document.getElementById('danger-pharmacy-name').textContent = cfg.nombre || 'Farmacia Principal';
   document.getElementById('danger-pharmacy-uuid').textContent = cfg.uuid_farmacia || '059accf8-1159-42d1-99f4-051f80ec3c09';
-  renderOtherPharmaciesManager();
 
   updateInvoiceLivePreview();
   if (!sysState.waInboxFilter) sysState.waInboxFilter = 'ACTIVAS';

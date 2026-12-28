@@ -179,6 +179,15 @@ class DatabaseManager:
         except Exception:
             pass
 
+        # Asegurar columna owner_group_id en farmacias_directorio para vincular sucursales del mismo dueño
+        # (cada sucursal mantiene siempre su propia base de datos SQLite totalmente independiente)
+        try:
+            dir_cols = [col[1] for col in conn.execute("PRAGMA table_info(farmacias_directorio)").fetchall()]
+            if dir_cols and "owner_group_id" not in dir_cols:
+                conn.execute("ALTER TABLE farmacias_directorio ADD COLUMN owner_group_id TEXT DEFAULT ''")
+        except Exception:
+            pass
+
         # Asegurar columna ultimo_acceso para el registro de uso e inactividad
         for tbl in ("personal_farmacia", "pacientes_usuarios", "pacientes", "farmacias", "farmacias_directorio"):
             try:
@@ -1133,7 +1142,8 @@ class DatabaseManager:
                     pago_tarjeta_activo INTEGER NOT NULL DEFAULT 1,
                     envio_domicilio_activo INTEGER NOT NULL DEFAULT 1,
                     seguro_medico_activo INTEGER NOT NULL DEFAULT 1,
-                    ultimo_acceso TEXT DEFAULT NULL
+                    ultimo_acceso TEXT DEFAULT NULL,
+                    owner_group_id TEXT DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS farmacias (
@@ -2141,6 +2151,251 @@ class DatabaseManager:
 
 
         return {"deleted_id": fid, "nombre": nombre, "uuid": uuid_f}
+
+    # =========================================================================
+    # SUCURSALES VINCULADAS DEL MISMO DUEÑO (BASES DE DATOS 100% SEPARADAS)
+    # =========================================================================
+
+    def _get_owner_group_id(self, farmacia_id: int) -> str:
+        if not os.path.isfile(self.master_db_path):
+            return ""
+        with self._get_connection() as mconn:
+            row = mconn.execute(
+                "SELECT owner_group_id FROM farmacias_directorio WHERE id = ? AND activa = 1",
+                (int(farmacia_id),),
+            ).fetchone()
+            return str(row["owner_group_id"] or "").strip() if row else ""
+
+    def get_linked_branches(self, farmacia_id: int) -> Dict[str, Any]:
+        fid = int(farmacia_id)
+        if not os.path.isfile(self.master_db_path):
+            return {"owner_group_id": "", "branches": []}
+        with self._get_connection() as mconn:
+            cur = mconn.execute(
+                """
+                SELECT id, codigo, nombre, ciudad_sector, direccion, telefono, telefono_whatsapp, horario, owner_group_id
+                FROM farmacias_directorio
+                WHERE id = ? AND activa = 1
+                """,
+                (fid,),
+            ).fetchone()
+            if not cur:
+                return {"owner_group_id": "", "branches": []}
+            group_id = str(cur["owner_group_id"] or "").strip()
+            if not group_id:
+                d = dict(cur)
+                d["is_current"] = True
+                return {"owner_group_id": "", "branches": [d]}
+            rows = mconn.execute(
+                """
+                SELECT id, codigo, nombre, ciudad_sector, direccion, telefono, telefono_whatsapp, horario, owner_group_id
+                FROM farmacias_directorio
+                WHERE owner_group_id = ? AND activa = 1
+                ORDER BY id ASC
+                """,
+                (group_id,),
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["is_current"] = (int(d["id"]) == fid)
+                out.append(d)
+            return {"owner_group_id": group_id, "branches": out}
+
+    def are_branches_linked(self, farmacia_id_a: int, farmacia_id_b: int) -> bool:
+        a = int(farmacia_id_a)
+        b = int(farmacia_id_b)
+        if a == b:
+            return True
+        ga = self._get_owner_group_id(a)
+        gb = self._get_owner_group_id(b)
+        return bool(ga and gb and ga == gb)
+
+    def link_existing_branch(
+        self,
+        current_farmacia_id: int,
+        target_farmacia_id: int,
+        target_username: str,
+        target_password: str,
+    ) -> Dict[str, Any]:
+        cur_id = int(current_farmacia_id)
+        tgt_id = int(target_farmacia_id)
+        if cur_id == tgt_id:
+            raise ValueError("La sucursal seleccionada ya es tu sucursal actual.")
+
+        # Verificar credenciales de Administrador de la sucursal destino (prueba de mismo dueño)
+        auth_target = self.authenticate_pharmacy(
+            farmacia_id=tgt_id,
+            username=str(target_username or "").strip(),
+            clave_acceso=str(target_password or "").strip(),
+        )
+        target_role = str(auth_target.get("rol_actual") or "ADMINISTRADOR").upper()
+        if target_role not in ("ADMINISTRADOR", "ADMIN", "PROPIETARIO", "GERENTE"):
+            raise ValueError("Debes ingresar el usuario Administrador de la otra sucursal para vincularla.")
+
+        with self._get_connection() as mconn:
+            r_cur = mconn.execute(
+                "SELECT id, nombre, owner_group_id FROM farmacias_directorio WHERE id = ? AND activa = 1",
+                (cur_id,),
+            ).fetchone()
+            r_tgt = mconn.execute(
+                "SELECT id, nombre, owner_group_id FROM farmacias_directorio WHERE id = ? AND activa = 1",
+                (tgt_id,),
+            ).fetchone()
+            if not r_cur or not r_tgt:
+                raise ValueError("No se encontró una de las sucursales indicadas.")
+
+            g_cur = str(r_cur["owner_group_id"] or "").strip()
+            g_tgt = str(r_tgt["owner_group_id"] or "").strip()
+            final_group = g_cur or g_tgt or f"GRP-{uuid.uuid4().hex[:12].upper()}"
+
+            # Si ambas ya pertenecían a grupos distintos del mismo dueño, unificar sus grupos
+            if g_cur and g_tgt and g_cur != g_tgt:
+                mconn.execute(
+                    "UPDATE farmacias_directorio SET owner_group_id = ? WHERE owner_group_id = ?",
+                    (final_group, g_tgt),
+                )
+
+            mconn.execute(
+                "UPDATE farmacias_directorio SET owner_group_id = ? WHERE id IN (?, ?)",
+                (final_group, cur_id, tgt_id),
+            )
+
+        linked = self.get_linked_branches(cur_id)
+        return {
+            "owner_group_id": final_group,
+            "linked_branch": {"id": tgt_id, "nombre": r_tgt["nombre"]},
+            "branches": linked["branches"],
+        }
+
+    def create_linked_branch(self, current_farmacia_id: int, data: Dict[str, Any]) -> Dict[str, Any]:
+        cur_id = int(current_farmacia_id)
+        new_ph = self.create_pharmacy(data)
+        new_id = int(new_ph["id"])
+
+        with self._get_connection() as mconn:
+            r_cur = mconn.execute(
+                "SELECT owner_group_id FROM farmacias_directorio WHERE id = ? AND activa = 1",
+                (cur_id,),
+            ).fetchone()
+            group_id = str(r_cur["owner_group_id"] or "").strip() if r_cur else ""
+            if not group_id:
+                group_id = f"GRP-{uuid.uuid4().hex[:12].upper()}"
+            mconn.execute(
+                "UPDATE farmacias_directorio SET owner_group_id = ? WHERE id IN (?, ?)",
+                (group_id, cur_id, new_id),
+            )
+
+        linked = self.get_linked_branches(cur_id)
+        return {
+            "owner_group_id": group_id,
+            "pharmacy": new_ph,
+            "branches": linked["branches"],
+        }
+
+    def unlink_branch(self, current_farmacia_id: int, target_farmacia_id: int) -> Dict[str, Any]:
+        cur_id = int(current_farmacia_id)
+        tgt_id = int(target_farmacia_id)
+        if not self.are_branches_linked(cur_id, tgt_id):
+            raise ValueError("Solo puedes desvincular sucursales que pertenezcan a tu grupo vinculado.")
+        with self._get_connection() as mconn:
+            mconn.execute(
+                "UPDATE farmacias_directorio SET owner_group_id = '' WHERE id = ?",
+                (tgt_id,),
+            )
+            # Si queda solo 1 sucursal en el grupo, limpiar también su group_id
+            g_cur = self._get_owner_group_id(cur_id)
+            if g_cur:
+                rem = mconn.execute(
+                    "SELECT COUNT(*) FROM farmacias_directorio WHERE owner_group_id = ? AND activa = 1",
+                    (g_cur,),
+                ).fetchone()[0]
+                if rem <= 1:
+                    mconn.execute(
+                        "UPDATE farmacias_directorio SET owner_group_id = '' WHERE owner_group_id = ?",
+                        (g_cur,),
+                    )
+        return self.get_linked_branches(cur_id)
+
+    def check_linked_branches_stock(self, current_farmacia_id: int, query: str) -> List[Dict[str, Any]]:
+        """
+        Consulta SOLO LECTURA del stock disponible en otras sucursales vinculadas del mismo dueño.
+        Cada sucursal se consulta en su propia base de datos SQLite separada (sin mezclar bases).
+        """
+        import unicodedata
+
+        def _norm(s: str) -> str:
+            s2 = unicodedata.normalize("NFD", str(s or "").lower())
+            return "".join(ch for ch in s2 if unicodedata.category(ch) != "Mn").strip()
+
+        q_clean = _norm(query)
+        linked = self.get_linked_branches(int(current_farmacia_id))
+        sisters = [b for b in linked["branches"] if not b.get("is_current")]
+        results: List[Dict[str, Any]] = []
+
+        for b in sisters:
+            bid = int(b["id"])
+            matches: List[Dict[str, Any]] = []
+            try:
+                with self._get_connection(farmacia_id=bid) as tconn:
+                    rows = tconn.execute(
+                        """
+                        SELECT id, codigo_barras, nombre_comercial, principio_activo, concentracion,
+                               unidad_minima_nombre, precio_base, unidades_por_blister, blisters_por_caja,
+                               unidades_por_caja, stock_total_unidades, ubicacion_anaquel, lote, fecha_vencimiento
+                        FROM productos
+                        WHERE farmacia_id = ? AND activo = 1 AND stock_total_unidades > 0
+                        ORDER BY nombre_comercial ASC
+                        """,
+                        (bid,),
+                    ).fetchall()
+                    for r in rows:
+                        d = dict(r)
+                        if q_clean:
+                            hay = " ".join([
+                                _norm(d.get("nombre_comercial", "")),
+                                _norm(d.get("principio_activo", "")),
+                                _norm(d.get("codigo_barras", "")),
+                                _norm(d.get("concentracion", "")),
+                            ])
+                            if q_clean not in hay:
+                                continue
+                        u_blist = max(1, int(d.get("unidades_por_blister") or 1))
+                        b_caja = max(1, int(d.get("blisters_por_caja") or 1))
+                        u_caja = InventoryMathEngine.resolve_units_per_box(u_blist, b_caja, d.get("unidades_por_caja"))
+                        stk = int(d.get("stock_total_unidades") or 0)
+                        matches.append({
+                            "id": d["id"],
+                            "codigo_barras": d.get("codigo_barras") or "",
+                            "nombre_comercial": d.get("nombre_comercial") or "",
+                            "principio_activo": d.get("principio_activo") or "",
+                            "concentracion": d.get("concentracion") or "",
+                            "unidad_minima_nombre": d.get("unidad_minima_nombre") or "Unidad",
+                            "precio_base": float(d.get("precio_base") or 0.0),
+                            "stock_total_unidades": stk,
+                            "unidades_por_caja": u_caja,
+                            "cajas_disponibles": stk // u_caja if u_caja > 1 else 0,
+                            "ubicacion_anaquel": d.get("ubicacion_anaquel") or "",
+                            "fecha_vencimiento": d.get("fecha_vencimiento") or "",
+                        })
+                        if len(matches) >= 30:
+                            break
+            except Exception:
+                matches = []
+
+            results.append({
+                "farmacia_id": bid,
+                "codigo": b.get("codigo") or "",
+                "nombre": b.get("nombre") or f"Sucursal #{bid}",
+                "ciudad_sector": b.get("ciudad_sector") or "",
+                "direccion": b.get("direccion") or "",
+                "telefono": b.get("telefono") or "",
+                "telefono_whatsapp": b.get("telefono_whatsapp") or "",
+                "total_encontrados": len(matches),
+                "matches": matches,
+            })
+
+        return results
 
 
 
@@ -11778,12 +12033,23 @@ class DatabaseManager:
             raise ValueError("No se encontraron archivos de base de datos válidos para restaurar.")
 
         restored_files: List[str] = []
+        restored_tenant_names = set()
         for norm_name, raw_db, target in planned_targets:
             self._validate_and_restore_sqlite_bytes(raw_db, target)
             restored_files.append(norm_name)
+            if os.path.dirname(target) == self.tenants_dir:
+                restored_tenant_names.add(os.path.basename(target))
 
         # Compatibilidad hacia atrás: si el respaldo era v1 (sin farmasys_master.db), sincronizar farmacia al directorio maestro
         has_master = any(os.path.basename(t) == "farmasys_master.db" for _, _, t in planned_targets)
+        if has_master and os.path.isdir(self.tenants_dir):
+            # Eliminar archivos .db huérfanos en tenants/ que ya no pertenecen al respaldo restaurado
+            for existing_tf in os.listdir(self.tenants_dir):
+                if existing_tf.endswith(".db") and existing_tf not in restored_tenant_names:
+                    try:
+                        os.remove(os.path.join(self.tenants_dir, existing_tf))
+                    except Exception:
+                        pass
         if not has_master:
             for _, _, target in planned_targets:
                 if os.path.dirname(target) == self.tenants_dir and os.path.isfile(target):
