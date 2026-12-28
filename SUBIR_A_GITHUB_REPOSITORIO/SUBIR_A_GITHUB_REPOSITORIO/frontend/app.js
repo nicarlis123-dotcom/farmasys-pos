@@ -273,13 +273,26 @@ function switchModule(mod) {
  * Carga integral de datos desde el Backend Python
  */
 async function refreshAllData() {
-  await Promise.all([
+  const tasks = [
     loadProducts(),
     loadDashboardMetrics(),
-    loadTransactions(),
-    loadWhatsAppLogs(),
     loadPromotionalKits(),
-  ]);
+  ];
+  if (document.getElementById('pos-web-orders-inbox') || document.getElementById('bo-transactions-tbody')) {
+    tasks.push(loadTransactions());
+  }
+  if (document.getElementById('wa-logs-list') || document.getElementById('wa-cfg-provider')) {
+    tasks.push(loadWhatsAppLogs());
+  }
+  await Promise.all(tasks);
+}
+
+function normalizeSearchText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
 }
 
 async function loadProducts() {
@@ -306,12 +319,43 @@ async function loadProducts() {
         const fullData = await fullRes.json();
         if (fullData.ok) state.products = fullData.products;
       }
-      state.filteredProducts = state.selectedSymptom === 'favoritos'
+      let list = state.selectedSymptom === 'favoritos'
         ? (data.products || []).filter((p) => isAppFavorite(p.id))
-        : data.products;
+        : (data.products || []);
+      const qNorm = normalizeSearchText(state.searchQuery);
+      if (qNorm) {
+        const allProds = state.products && state.products.length ? state.products : list;
+        const directMatches = allProds.filter((p) =>
+          normalizeSearchText(p.nombre_comercial).startsWith(qNorm) ||
+          normalizeSearchText(p.principio_activo).startsWith(qNorm) ||
+          normalizeSearchText(p.codigo_barras).startsWith(qNorm)
+        );
+        // Incluir también otros medicamentos que compartan el mismo principio activo (ej. acetaminofén -> Sinedol, Paracetamol)
+        const activeKeys = new Set();
+        directMatches.forEach((p) => {
+          normalizeSearchText(p.principio_activo)
+            .split(/[,+/()]+/)
+            .map((t) => t.trim())
+            .filter((t) => t.length >= 4)
+            .forEach((t) => activeKeys.add(t));
+        });
+        const directIds = new Set(directMatches.map((p) => p.id));
+        const equivalentMatches = allProds.filter((p) => {
+          if (directIds.has(p.id)) return false;
+          const pa = normalizeSearchText(p.principio_activo);
+          if (!pa) return false;
+          for (const key of activeKeys) {
+            if (pa.includes(key)) return true;
+          }
+          return false;
+        });
+        list = [...directMatches, ...equivalentMatches];
+      }
+      state.filteredProducts = list;
       renderAppProductsGrid();
       renderPosQuickBarcodes();
       renderBackofficeInventory();
+      if (typeof loadBuyAgainStrip === 'function') loadBuyAgainStrip();
     }
   } catch (err) {
     const grid = document.getElementById('app-products-grid');
@@ -336,56 +380,61 @@ async function loadDashboardMetrics() {
   const m = data.metrics;
   state.dashboardMetrics = m;
 
-  // Badges en navegación superior
+  // Badges en navegación superior (opcionales)
   const badgePending = document.getElementById('badge-pending-orders');
-  if (m.pedidos_web_pendientes > 0) {
-    badgePending.textContent = m.pedidos_web_pendientes;
-    badgePending.classList.remove('hidden');
-  } else {
-    badgePending.classList.add('hidden');
+  if (badgePending) {
+    if (m.pedidos_web_pendientes > 0) {
+      badgePending.textContent = m.pedidos_web_pendientes;
+      badgePending.classList.remove('hidden');
+    } else {
+      badgePending.classList.add('hidden');
+    }
   }
 
   const badgeLowStock = document.getElementById('badge-low-stock');
-  if (m.alertas_stock_bajo_count > 0) {
-    badgeLowStock.textContent = m.alertas_stock_bajo_count;
-    badgeLowStock.classList.remove('hidden');
-  } else {
-    badgeLowStock.classList.add('hidden');
+  if (badgeLowStock) {
+    if (m.alertas_stock_bajo_count > 0) {
+      badgeLowStock.textContent = m.alertas_stock_bajo_count;
+      badgeLowStock.classList.remove('hidden');
+    } else {
+      badgeLowStock.classList.add('hidden');
+    }
   }
 
-  document.getElementById('badge-wa-logs').textContent = m.total_whatsapp_logs;
-
-  // KPIs en Backoffice
-  document.getElementById('kpi-total-units').textContent = `${m.total_unidades_minimas_stock.toLocaleString('es-DO')} unid.`;
-  document.getElementById('kpi-total-sales').textContent = formatRD(m.ventas_totales_rd);
-  document.getElementById('kpi-sales-split').textContent = `POS: ${formatRD(m.ventas_pos_rd)} | App: ${formatRD(m.ventas_app_rd)}`;
-  document.getElementById('kpi-low-stock-count').textContent = `${m.alertas_stock_bajo_count} en alerta`;
+  const _setAppTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  _setAppTxt('badge-wa-logs', m.total_whatsapp_logs || 0);
+  _setAppTxt('kpi-total-units', `${(m.total_unidades_minimas_stock || 0).toLocaleString('es-DO')} unid.`);
+  _setAppTxt('kpi-total-sales', formatRD(m.ventas_totales_rd || 0));
+  _setAppTxt('kpi-sales-split', `POS: ${formatRD(m.ventas_pos_rd || 0)} | App: ${formatRD(m.ventas_app_rd || 0)}`);
+  _setAppTxt('kpi-low-stock-count', `${m.alertas_stock_bajo_count || 0} en alerta`);
 
   // Banner de alertas de stock bajo
   const banner = document.getElementById('low-stock-banner');
   const listEl = document.getElementById('low-stock-items-list');
-  if (m.alertas_stock_bajo_count > 0) {
-    banner.classList.remove('hidden');
-    listEl.innerHTML = m.alertas_stock_bajo_items
-      .map(
-        (p) => `
-        <div class="bg-white p-3 rounded-xl border border-rose-300 flex items-center justify-between gap-2 shadow-xs">
-          <div>
-            <p class="text-xs font-extrabold text-slate-900">${p.nombre_comercial}</p>
-            <p class="text-[11px] text-rose-700 font-bold">
-              Quedan ${p.inventario.stock_total_unidades} ${p.unidad_minima_nombre}s (Mínimo: ${p.inventario.stock_minimo_alerta})
-            </p>
-            <p class="text-[10px] text-slate-500">${p.inventario.desglose_fisico.texto}</p>
+  if (banner && listEl) {
+    if (m.alertas_stock_bajo_count > 0) {
+      banner.classList.remove('hidden');
+      listEl.innerHTML = m.alertas_stock_bajo_items
+        .map(
+          (p) => `
+          <div class="bg-white p-3 rounded-xl border border-rose-300 flex items-center justify-between gap-2 shadow-xs">
+            <div>
+              <p class="text-xs font-extrabold text-slate-900">${p.nombre_comercial}</p>
+              <p class="text-[11px] text-rose-700 font-bold">
+                Quedan ${p.inventario.stock_total_unidades} ${p.unidad_minima_nombre}s (Mínimo: ${p.inventario.stock_minimo_alerta})
+              </p>
+              <p class="text-[10px] text-slate-500">${p.inventario.desglose_fisico.texto}</p>
+            </div>
+            <button onclick="openReplenishModal(${p.id})" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] shrink-0">
+              + Abastecer
+            </button>
           </div>
-          <button onclick="openReplenishModal(${p.id})" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] shrink-0">
-            + Abastecer
-          </button>
-        </div>
-      `
-      )
-      .join('');
-  } else {
-    banner.classList.add('hidden');
+        `
+        )
+        .join('');
+    } else {
+      banner.classList.add('hidden');
+    }
   }
 }
 
@@ -463,11 +512,11 @@ function renderAppProductsGrid() {
     grid.innerHTML = `
       <div class="col-span-full bg-white rounded-2xl p-8 text-center border border-slate-200 space-y-3">
         <p class="text-base font-extrabold text-slate-800">No encontramos ese nombre comercial exacto en el catálogo.</p>
-        <p class="text-xs text-slate-600 max-w-lg mx-auto">💡 <strong>Consejo de búsqueda:</strong> Si no encuentras el medicamento que buscas, nuestra Inteligencia Artificial te recomienda los medicamentos disponibles con el <strong>mismo Principio Activo</strong>.</p>
+        <p class="text-xs text-slate-600 max-w-lg mx-auto">💡 <strong>Consejo de búsqueda:</strong> Si no encuentras esa marca comercial, puedes buscar medicamentos disponibles con el <strong>mismo Principio Activo</strong>.</p>
         <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
           ${state.searchQuery ? `
             <button type="button" onclick="openAppAiAssistantModal('principio', '${qEsc}')" class="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black shadow-sm cursor-pointer">
-              🤖 Buscar Equivalente por Principio Activo para "${state.searchQuery}"
+              💊 Buscar por Principio Activo para "${state.searchQuery}"
             </button>
           ` : ''}
           <button type="button" onclick="selectSymptom('todos'); clearAppSearch();" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">
@@ -1242,11 +1291,12 @@ function handlePosBarcodeSubmit(event) {
   const pres = document.getElementById('pos-scan-presentation').value;
   if (!query) return;
 
+  const qNorm = normalizeSearchText(query);
   const product = state.products.find(
     (p) =>
-      p.codigo_barras.toLowerCase() === query ||
-      p.nombre_comercial.toLowerCase().includes(query) ||
-      p.principio_activo.toLowerCase().includes(query)
+      normalizeSearchText(p.codigo_barras) === qNorm ||
+      normalizeSearchText(p.nombre_comercial).startsWith(qNorm) ||
+      normalizeSearchText(p.principio_activo).startsWith(qNorm)
   );
 
   if (!product) {
@@ -1413,11 +1463,15 @@ async function submitPosSale() {
    ========================================================================= */
 
 async function loadTransactions() {
+  if (!document.getElementById('pos-web-orders-inbox') && !document.getElementById('bo-transactions-tbody')) {
+    return;
+  }
   const filterChannel = document.getElementById('filter-tx-channel')
     ? document.getElementById('filter-tx-channel').value
     : '';
   const url = filterChannel ? `/api/transactions?canal=${filterChannel}` : '/api/transactions';
   const res = await fetch(url);
+  if (!res.ok) return;
   const data = await res.json();
   if (!data.ok) return;
   state.transactions = data.transactions;
@@ -1501,6 +1555,90 @@ function renderPosWebOrdersInbox() {
     .join('');
 }
 
+function escapeQuote(str) {
+  return String(str == null ? '' : str)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;');
+}
+
+function closeAppSubstitutesModal() {
+  const modal = document.getElementById('app-substitutes-modal');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+}
+
+async function openAppSubstitutesModal(productId, origName, origPa) {
+  const modal = document.getElementById('app-substitutes-modal');
+  if (!modal) return;
+  const origProd = (state.products || []).find((x) => Number(x.id) === Number(productId));
+  const nameEl = document.getElementById('app-sub-orig-name');
+  const paEl = document.getElementById('app-sub-orig-pa');
+  const priceEl = document.getElementById('app-sub-orig-price');
+  const listEl = document.getElementById('app-substitutes-list');
+
+  if (nameEl) nameEl.textContent = origName || (origProd && origProd.nombre_comercial) || '-';
+  if (paEl) paEl.textContent = origPa || (origProd && origProd.principio_activo) || '-';
+  if (priceEl) priceEl.textContent = origProd ? formatRD(origProd.precios?.unidad || origProd.precio_base || 0) : 'RD$ 0.00';
+  if (listEl) listEl.innerHTML = '<div class="p-4 text-center text-slate-400">⏳ Buscando alternativas con el mismo principio activo...</div>';
+
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+
+  let subs = [];
+  try {
+    const fid = getActiveAppPharmacyId();
+    const res = await fetch(`/api/products/substitutes?farmacia_id=${fid}&producto_id=${encodeURIComponent(productId)}&q=${encodeURIComponent(origPa || '')}`);
+    const data = await res.json();
+    if (data && data.ok && Array.isArray(data.substitutes)) {
+      subs = data.substitutes;
+    }
+  } catch (e) {}
+
+  // Respaldo local en catálogo cargado por principio activo
+  if (!subs.length && origPa) {
+    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const targetPa = norm(origPa);
+    subs = (state.products || []).filter((p) =>
+      Number(p.id) !== Number(productId) &&
+      Number(p.stock_total_unidades || (p.inventario && p.inventario.stock_total_unidades) || 0) > 0 &&
+      targetPa && norm(p.principio_activo).includes(targetPa)
+    );
+  }
+
+  if (!listEl) return;
+  if (!subs.length) {
+    listEl.innerHTML = '<div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center text-slate-500 font-semibold">No hay otras presentaciones o genéricos disponibles en stock con este mismo principio activo.</div>';
+    return;
+  }
+
+  listEl.innerHTML = subs.map((p) => {
+    const uPrice = (p.precios && p.precios.unidad) || p.precio_unidad || p.precio_base || 0;
+    const stk = (p.inventario && p.inventario.stock_total_unidades) ?? p.stock_total_unidades ?? 0;
+    return `
+      <div class="p-3 rounded-2xl bg-white border border-teal-200 flex items-center justify-between gap-2 shadow-2xs">
+        <div>
+          <p class="font-extrabold text-slate-900 text-xs">${p.nombre_comercial}</p>
+          <p class="text-[11px] text-teal-700 font-semibold">${p.principio_activo || origPa} • ${p.concentracion || ''}</p>
+          <p class="text-[10px] text-slate-500">${p.laboratorio || 'Comercial'} • Stock: ${stk} u.</p>
+        </div>
+        <div class="text-right shrink-0 space-y-1">
+          <p class="font-mono font-black text-teal-800 text-xs">${formatRD(uPrice)} / u.</p>
+          <button type="button" onclick="addSubstituteToAppCart(${p.id}, 'UNIDAD'); closeAppSubstitutesModal();" class="px-3 py-1 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-[11px] cursor-pointer">
+            + Agregar
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+window.escapeQuote = escapeQuote;
+window.openAppSubstitutesModal = openAppSubstitutesModal;
+window.closeAppSubstitutesModal = closeAppSubstitutesModal;
+
 function openPrescriptionModal(orderId) {
   const order = state.transactions.find((t) => t.id === orderId);
   if (!order) return;
@@ -1508,7 +1646,16 @@ function openPrescriptionModal(orderId) {
 
   document.getElementById('rx-modal-title').textContent = `Receta Médica — Orden #${order.codigo_orden}`;
   document.getElementById('rx-modal-subtitle').textContent = `Paciente: ${order.cliente_nombre} • Total: ${formatRD(order.total)}`;
-  document.getElementById('rx-modal-img').src = order.receta_imagen_url || '/api/sample-prescription.svg';
+  const rxImg = document.getElementById('rx-modal-img');
+  if (rxImg) {
+    if (order.receta_imagen_url) {
+      rxImg.src = order.receta_imagen_url;
+      rxImg.classList.remove('hidden');
+    } else {
+      rxImg.removeAttribute('src');
+      rxImg.classList.add('hidden');
+    }
+  }
   document.getElementById('rx-pharmacist-note').value = '';
 
   const actionsEl = document.getElementById('rx-modal-actions');
@@ -1777,7 +1924,11 @@ async function submitNewProduct(event) {
    ========================================================================= */
 
 async function loadWhatsAppLogs() {
+  if (!document.getElementById('wa-logs-list') && !document.getElementById('wa-cfg-provider')) {
+    return;
+  }
   const res = await fetch('/api/whatsapp/logs');
+  if (!res.ok) return;
   const data = await res.json();
   if (!data.ok) return;
   state.whatsappLogs = data.logs;
@@ -1958,6 +2109,31 @@ function checkPatientAuthOnLoad() {
   // Mostrar pantalla de login profesional al abrir la App si no hay sesión activa
   if (currentPatient && currentPatient.nombre_completo) {
     closePatientAuthModal();
+    // Verificar contra el servidor que la cuenta no haya sido borrada
+    fetch('/api/patient/auth/verify-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: currentPatient.id,
+        telefono: currentPatient.telefono || '',
+        email: currentPatient.email || '',
+      }),
+    })
+      .then((r) => r.json())
+      .then((chk) => {
+        if (chk && chk.ok && chk.valid === false) {
+          currentPatient = null;
+          sessionStorage.removeItem('farmasys_patient_session');
+          sessionStorage.removeItem('farmasys_patient_token');
+          localStorage.removeItem('davalsi_chronic_phone');
+          localStorage.removeItem('davalsi_chronic_name');
+          const buyAgainSec = document.getElementById('section-buy-again');
+          if (buyAgainSec) buyAgainSec.classList.add('hidden');
+          updatePatientHeaderUI();
+          openPatientAuthModal();
+        }
+      })
+      .catch(() => {});
   } else {
     openPatientAuthModal();
   }
@@ -1998,6 +2174,12 @@ function switchPatientAuthMode(mode) {
   if (loginForm) loginForm.classList.toggle('hidden', mode !== 'login');
   if (regForm) regForm.classList.toggle('hidden', mode !== 'register');
   if (forgotForm) forgotForm.classList.toggle('hidden', mode !== 'forgot');
+
+  // Limpiar errores previos al cambiar de pestaña
+  ['pac-login-error', 'pac-reg-error', 'pac-forgot-error', 'pac-forgot-info'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  });
 }
 
 async function handlePatientLogin(event) {
@@ -2024,10 +2206,12 @@ async function handlePatientLogin(event) {
 
     currentPatient = data.patient;
     sessionStorage.setItem('farmasys_patient_session', JSON.stringify(data.patient));
+    if (data.token) sessionStorage.setItem('farmasys_patient_token', data.token);
     closePatientAuthModal();
     updatePatientHeaderUI();
     prefillPatientData();
     loadAppChronic5DayReminders();
+    if (typeof loadBuyAgainStrip === 'function') loadBuyAgainStrip();
     showToast(`¡Bienvenido(a), ${currentPatient.nombre_completo}! Has entrado a la app.`);
   } catch (err) {
     if (errEl) {
@@ -2072,10 +2256,12 @@ async function handlePatientRegister(event) {
 
     currentPatient = data.patient;
     sessionStorage.setItem('farmasys_patient_session', JSON.stringify(data.patient));
+    if (data.token) sessionStorage.setItem('farmasys_patient_token', data.token);
     closePatientAuthModal();
     updatePatientHeaderUI();
     prefillPatientData();
     loadAppChronic5DayReminders();
+    if (typeof loadBuyAgainStrip === 'function') loadBuyAgainStrip();
     showToast(`¡Cuenta creada con éxito! Bienvenido(a), ${currentPatient.nombre_completo}.`);
   } catch (err) {
     if (errEl) {
@@ -2088,7 +2274,10 @@ async function handlePatientRegister(event) {
 function handlePatientLogout() {
   currentPatient = null;
   sessionStorage.removeItem('farmasys_patient_session');
+  sessionStorage.removeItem('farmasys_patient_token');
   localStorage.removeItem('davalsi_chronic_phone');
+  const buyAgainSec = document.getElementById('section-buy-again');
+  if (buyAgainSec) buyAgainSec.classList.add('hidden');
 
   // Limpiar campos de cliente para que no queden datos expuestos
   const nameInput = document.getElementById('app-client-name');
@@ -2201,7 +2390,12 @@ function applyPatientAppServiceConfig(cfg) {
   const infoPhoneLink = document.getElementById('app-info-phone-link');
   if (infoPhoneLink && cfg.telefono) infoPhoneLink.href = `tel:${String(cfg.telefono).replace(/[^0-9+]/g, '')}`;
   const infoHours = document.getElementById('app-info-hours');
-  const horarioText = cfg.horario || 'Lun-Dom 7:00 AM - 11:00 PM';
+  const horarioText = cfg.horario || 'Lun-Dom 9:00 AM - 10:00 PM';
+  const consultBtn = document.getElementById('app-info-consult-btn');
+  const consultLbl = document.getElementById('app-info-consult-label');
+  const telDigits = String(cfg.telefono || cfg.telefono_whatsapp || '').replace(/\D/g, '');
+  if (consultBtn) consultBtn.href = telDigits ? `tel:${telDigits}` : 'tel:';
+  if (consultLbl) consultLbl.textContent = cfg.telefono ? `Consultar (${cfg.telefono})` : 'Consultar';
   if (infoHours) infoHours.textContent = horarioText;
   const openStatus = evaluatePharmacyOpenStatus(horarioText);
   state.pharmacyOpenStatus = openStatus;
@@ -2483,16 +2677,18 @@ function handleChronicMedSearch(query) {
   const suggestionsBox = document.getElementById('pac-chronic-med-suggestions');
   if (!suggestionsBox) return;
 
-  if (val.length < 2) {
+  if (val.length < 1) {
     suggestionsBox.classList.add('hidden');
     suggestionsBox.innerHTML = '';
     return;
   }
 
   const products = (typeof state !== 'undefined' && state.products) ? state.products : [];
-  const matches = products.filter(p => 
-    (p.nombre || '').toLowerCase().includes(val) || 
-    (p.principio_activo || '').toLowerCase().includes(val)
+  const qNorm = normalizeSearchText(val);
+  const matches = products.filter(p =>
+    normalizeSearchText(p.nombre_comercial || p.nombre).startsWith(qNorm) ||
+    normalizeSearchText(p.principio_activo).startsWith(qNorm) ||
+    normalizeSearchText(p.codigo_barras).startsWith(qNorm)
   ).slice(0, 6);
 
   if (matches.length === 0) {
@@ -3019,7 +3215,7 @@ window.addKitToAppCart = addKitToAppCart;
 
 
 /* =========================================================================
-   EXTENSIÓN FARMA-IA EN LA APP DE CLIENTES (4 PILARES DEL PACIENTE):
+   SERVICIOS DEL PACIENTE EN LA APP (PRINCIPIO ACTIVO, CRÓNICOS, SIGNOS VITALES Y RECETAS):
    1. Ayuda en la compra por Principio Activo si no se encuentra el medicamento
    2. Recordatorio 5 días antes de que se terminen sus medicamentos crónicos
    3. Control de Presión Arterial, Azúcar, Peso y Talla tomados con nosotros
@@ -3118,129 +3314,15 @@ function switchAppAiTab(tabKey) {
     if (vName && !vName.value && savedName) vName.value = savedName;
     if (vPhone && !vPhone.value && savedPhone) vPhone.value = savedPhone;
     loadMyPharmacyVitalsHistory();
-    evaluateAppVitalsLive();
-  } else triggerFarmaIaReaction(normTab);
-  if (normTab === 'guia_app_whatsapp') {
-    const ansBox = document.getElementById('app-ai-guide-answer');
-    if (ansBox && !ansBox.innerHTML.trim()) {
-      askAppGuideQuestion('¿Cómo usar WhatsApp cuando estoy pidiendo los medicamentos?');
-    }
   }
 }
 
 /* -------------------------------------------------------------------------
-   PILAR 1: RECOMENDACIÓN DE MEDICAMENTOS POR PRINCIPIO ACTIVO
+   BÚSQUEDA LOCAL DE MEDICAMENTOS POR PRINCIPIO ACTIVO (CATÁLOGO REAL)
    ------------------------------------------------------------------------- */
 function triggerAppAiSubstituteHelper(queryText) {
   const box = document.getElementById('app-ai-substitute-box');
-  if (!box) return;
-  const q = (queryText || '').trim();
-  if (q.length < 2) {
-    box.classList.add('hidden');
-    return;
-  }
-  if (appAiSearchDebounce) clearTimeout(appAiSearchDebounce);
-  appAiSearchDebounce = setTimeout(async () => {
-    try {
-      const fid = getActiveAppPharmacyId();
-      const res = await fetch(`/api/ai/suggest-active-ingredient?farmacia_id=${fid}&q=${encodeURIComponent(q)}`);
-      const data = await res.json();
-      if (!data.ok || !data.total_opciones_en_stock) {
-        box.classList.add('hidden');
-        return;
-      }
-      const exactosYBio = [
-        ...(data.disponibles_exactos || []),
-        ...(data.sustitutos_principio_activo || [])
-      ];
-      // Máximo 2 fármacos sugeridos de otras terapias relacionadas para evitar confusión
-      const otrasTerapias = (data.alternativas_terapeuticas || []).slice(0, 2);
-
-      if (!exactosYBio.length && !otrasTerapias.length) {
-        box.classList.add('hidden');
-        return;
-      }
-
-      box.classList.remove('hidden');
-
-      // 1. Tarjetas con el MISMO Principio Activo (Color Verde/Esmeralda)
-      const samePaHtml = exactosYBio.map(p => `
-        <div class="p-3 rounded-2xl bg-emerald-950/60 border-2 border-emerald-400/80 flex items-center justify-between gap-2 shadow-sm">
-          <div>
-            <span class="px-2 py-0.2 rounded-full bg-emerald-400 text-slate-950 font-black text-[9px] uppercase tracking-wider inline-block">
-              🧬 MISMO PRINCIPIO ACTIVO: ${p.principio_activo || data.principio_activo_detectado}
-            </span>
-            <p class="font-black text-white text-xs mt-1">${p.nombre_comercial}</p>
-            <p class="text-[11px] text-emerald-300 font-mono font-bold">${formatRD(p.precio_unidad)} <span class="text-[9px] text-slate-300">/ ${p.unidad_minima_nombre || 'Unidad'}</span></p>
-          </div>
-          <button type="button" onclick="addSubstituteToAppCart(${p.id}, 'UNIDAD')" class="px-3 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-xs cursor-pointer shrink-0 shadow">
-            + Comprar
-          </button>
-        </div>
-      `).join('');
-
-      // 2. Tarjetas con OTRAS Terapias Sugeridas (Color Ámbar/Naranja, máx 2 fármacos)
-      const altTherapyHtml = otrasTerapias.map(p => `
-        <div class="p-3 rounded-2xl bg-amber-950/60 border-2 border-amber-400/80 flex items-center justify-between gap-2 shadow-sm">
-          <div>
-            <span class="px-2 py-0.2 rounded-full bg-amber-400 text-slate-950 font-black text-[9px] uppercase tracking-wider inline-block">
-              🩺 OTRA TERAPIA SUGERIDA: ${p.principio_activo || ''}
-            </span>
-            <p class="font-black text-amber-100 text-xs mt-1">${p.nombre_comercial}</p>
-            <p class="text-[11px] text-amber-300 font-mono font-bold">${formatRD(p.precio_unidad)} <span class="text-[9px] text-slate-300">/ ${p.unidad_minima_nombre || 'Unidad'}</span></p>
-          </div>
-          <button type="button" onclick="addSubstituteToAppCart(${p.id}, 'UNIDAD')" class="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs cursor-pointer shrink-0 shadow">
-            + Comprar
-          </button>
-        </div>
-      `).join('');
-
-      box.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
-          <div class="flex items-center gap-2">
-            <span class="px-2.5 py-0.5 rounded-full bg-emerald-400 text-slate-950 font-black text-[10px]">🤖 FARMA-IA</span>
-            <span class="text-xs font-black text-teal-300">Principio Activo Detectado: <strong>${data.principio_activo_detectado}</strong></span>
-          </div>
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="openAppAiAssistantModal('principio_activo', '${escapeJsQuotes(q)}')" class="text-[11px] font-black text-amber-300 hover:text-amber-200 underline cursor-pointer">
-              Ver detalle completo ➔
-            </button>
-            <button type="button" onclick="document.getElementById('app-ai-substitute-box').classList.add('hidden')" class="text-xs text-slate-300 hover:text-white cursor-pointer">✕</button>
-          </div>
-        </div>
-
-        <p class="text-xs text-slate-200 mt-2 leading-relaxed">${data.indicacion_clinica || ''}</p>
-
-        <!-- Bloque 1: Mismo principio activo -->
-        ${exactosYBio.length ? `
-          <div class="space-y-1.5 mt-2">
-            <span class="text-[10px] font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1">
-              <span>✅</span> <span>Medicamentos disponibles con el MISMO principio activo (${exactosYBio.length}):</span>
-            </span>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              ${samePaHtml}
-            </div>
-          </div>
-        ` : `
-          <div class="p-2.5 rounded-xl bg-rose-950/40 border border-rose-400/50 text-rose-200 text-xs font-semibold mt-2">
-            ⚠️ No tenemos stock exacto de «${data.principio_activo_detectado}» en este momento.
-          </div>
-        `}
-
-        <!-- Bloque 2: Otras terapias sugeridas (Máx 2) -->
-        ${otrasTerapias.length ? `
-          <div class="space-y-1.5 mt-3 pt-2.5 border-t border-white/10">
-            <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1">
-              <span>🩺</span> <span>Otras terapias relacionadas para su mejoría (Distinto principio activo - Máx 2 sugerencias):</span>
-            </span>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              ${altTherapyHtml}
-            </div>
-          </div>
-        ` : ''}
-      `;
-    } catch (e) {}
-  }, 220);
+  if (box) box.classList.add('hidden');
 }
 
 function handleAppAiModalSubSubmit(event) {
@@ -3262,34 +3344,69 @@ async function searchAppAiModalSubstitute(queryText) {
     return;
   }
 
-  resultsEl.innerHTML = `<div class="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500 font-semibold">🤖 Analizando principio activo y buscando equivalentes disponibles en inventario...</div>`;
+  const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  const qNorm = norm(q);
+  const allProds = Array.isArray(state.products) ? state.products : [];
+
+  // 1. Buscar coincidencias directas por nombre comercial o principio activo
+  const direct = allProds.filter((p) => {
+    const n = norm(p.nombre_comercial);
+    const pa = norm(p.principio_activo);
+    return (n.includes(qNorm) || pa.includes(qNorm)) && Number(p.stock_total_unidades || 0) > 0;
+  });
+
+  // 2. Si encontró coincidencias, expandir a todos los productos con el mismo principio activo
+  const matchedPas = new Set();
+  direct.forEach((p) => {
+    const pa = norm(p.principio_activo);
+    if (pa && pa.length >= 3) matchedPas.add(pa);
+  });
+  const byId = new Map();
+  direct.forEach((p) => byId.set(p.id, p));
+  if (matchedPas.size > 0) {
+    allProds.forEach((p) => {
+      if (Number(p.stock_total_unidades || 0) <= 0) return;
+      const pa = norm(p.principio_activo);
+      if (!pa) return;
+      for (const mpa of matchedPas) {
+        if (pa.includes(mpa) || mpa.includes(pa)) {
+          byId.set(p.id, p);
+          break;
+        }
+      }
+    });
+  }
+
+  const sameIngredient = Array.from(byId.values()).map((p) => ({
+    id: p.id,
+    nombre_comercial: p.nombre_comercial,
+    principio_activo: p.principio_activo || 'No especificado',
+    categoria: p.categoria || 'Medicamento',
+    laboratorio: p.laboratorio || 'Comercial',
+    stock_unidades: p.stock_total_unidades || 0,
+    precio_unidad: p.precio_unidad || p.precio_base || 0,
+    precio_blister: p.precio_blister || 0,
+    precio_caja: p.precio_caja || 0,
+  }));
+  const therapeuticOpts = [];
+  const data = {
+    ok: true,
+    principio_activo_detectado: (sameIngredient[0] && sameIngredient[0].principio_activo) || q,
+    indicacion_clinica: 'Búsqueda directa en el inventario disponible por principio activo',
+  };
 
   try {
-    const fid = getActiveAppPharmacyId();
-    const res = await fetch(`/api/ai/suggest-active-ingredient?farmacia_id=${fid}&q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-
-    if (!data.ok) {
-      resultsEl.innerHTML = `<div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-bold">No se pudo completar la consulta.</div>`;
-      return;
-    }
-
-    const sameIngredient = [
-      ...(data.disponibles_exactos || []),
-      ...(data.sustitutos_principio_activo || [])
-    ];
-    // Limit therapeutic suggestions strictly to at most 2 items
-    const therapeuticOpts = (data.alternativas_terapeuticas || []).slice(0, 2);
-
     if (!sameIngredient.length && !therapeuticOpts.length) {
-      const waMsg = `Hola Farmacia Davalsi, busqué "${q}" en la App y deseo saber qué equivalente con el mismo principio activo tienen disponible.`;
+      const rawWa = (state.pharmacyConfig && (state.pharmacyConfig.telefono_whatsapp || state.pharmacyConfig.telefono)) || '';
+      const waDigits = String(rawWa).replace(/\D/g, '');
+      const waMsg = `Hola, busqué "${q}" en la App y deseo saber qué equivalente con el mismo principio activo tienen disponible.`;
       resultsEl.innerHTML = `
         <div class="p-5 rounded-2xl bg-amber-50 border border-amber-200 text-center space-y-2.5">
-          <p class="text-sm font-black text-amber-950">No encontramos existencias directas para "${q}" en este momento.</p>
-          <p class="text-xs text-amber-900">Principio activo detectado: <strong>${data.principio_activo_detectado || q}</strong> (${data.indicacion_clinica || 'Consulta farmacéutica'}).</p>
-          <a href="https://wa.me/18492831899?text=${encodeURIComponent(waMsg)}" target="_blank" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-xs">
+          <p class="text-sm font-black text-amber-950">No encontramos existencias disponibles para "${q}" en este momento.</p>
+          <p class="text-xs text-amber-900">Puedes consultar directamente con nuestro personal de farmacia por WhatsApp.</p>
+          ${waDigits ? `<a href="https://wa.me/${waDigits}?text=${encodeURIComponent(waMsg)}" target="_blank" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-xs">
             <span>📲</span> <span>Consultar disponibilidad por WhatsApp</span>
-          </a>
+          </a>` : ''}
         </div>
       `;
       return;
@@ -3485,7 +3602,7 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
   }
 
   const fid = getActiveAppPharmacyId();
-  const url = `/api/ai/chronic-10d-reminders?farmacia_id=${fid}&days_ahead=5&telefono=${encodeURIComponent(phoneFilter)}`;
+  const url = `/api/chronic-patients?farmacia_id=${fid}`;
 
   fetch(url)
     .then(res => res.json())
@@ -3498,12 +3615,29 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
         return;
       }
 
+      const rawPatients = Array.isArray(data.patients) ? data.patients : (data.patients && Array.isArray(data.patients.patients) ? data.patients.patients : []);
+      const todayMs = new Date().setHours(0, 0, 0, 0);
+      const enriched = rawPatients.map(r => {
+        const nextDateStr = r.fecha_proximo_vencimiento_tratamiento || r.fecha_proximo_vencimiento || '';
+        let dias = r.dias_restantes;
+        if (dias === undefined || dias === null) {
+          if (nextDateStr) {
+            const parsed = new Date(nextDateStr + 'T00:00:00');
+            dias = isNaN(parsed.getTime()) ? 30 : Math.round((parsed.getTime() - todayMs) / 86400000);
+          } else {
+            dias = 30;
+          }
+        }
+        return { ...r, dias_restantes: dias };
+      });
+
       // Filtrar estrictamente los pacientes crónicos del usuario autenticado
       const myCleanPhone = String(phoneFilter).replace(/[^0-9]/g, '');
-      const todosMisCronicos = (data.todos_los_pacientes_cronicos || data.todos_pacientes || []).filter(r => {
+      const todosMisCronicos = enriched.filter(r => {
         const rPhone = String(r.paciente_telefono || r.telefono || '').replace(/[^0-9]/g, '');
-        return !rPhone || !myCleanPhone || rPhone.includes(myCleanPhone) || myCleanPhone.includes(rPhone);
+        return rPhone && myCleanPhone && (rPhone.includes(myCleanPhone) || myCleanPhone.includes(rPhone));
       });
+      if (typeof _saveAppChronicCache === 'function') _saveAppChronicCache(todosMisCronicos);
 
       // Alerta activa SOLO cuando la fecha se esté acercando a su siguiente compra (<= 5 días o vencido reciente)
       const alertas5d = todosMisCronicos.filter(r => {
@@ -3563,7 +3697,7 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
               <span class="text-3xl">📋</span>
               <h5 class="font-black text-slate-800 text-sm">No tienes medicamentos crónicos registrados actualmente</h5>
               <p class="text-xs text-slate-500 max-w-md mx-auto">
-                La alerta automática se activa únicamente para quienes inscriban sus medicamentos de uso continuo. Inscribe tu tratamiento para que FarmaIA te avise 5 días antes de tu siguiente compra.
+                La alerta automática se activa únicamente para quienes inscriban sus medicamentos de uso continuo. Inscribe tu tratamiento para recibir aviso 5 días antes de tu siguiente compra.
               </p>
               <button type="button" onclick="closeAppInteractiveVitalsModal(); if(typeof openChronicPatientModal==='function') openChronicPatientModal();" class="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-black text-xs shadow cursor-pointer">
                 ➕ Inscribir Medicamento Crónico
@@ -3585,12 +3719,14 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
                     <h5 class="font-black text-slate-900 text-sm mt-1">💊 ${r.medicamento_nombre}</h5>
                     <p class="text-xs text-slate-600 font-semibold">Dosis: ${r.dosis_diaria || '1 cada 24 horas'} • Fecha estimada: ${r.fecha_proximo_vencimiento_tratamiento || r.fecha_proximo_vencimiento}</p>
                   </div>
-                  <div class="flex items-center gap-2 shrink-0">
+                  <div class="flex flex-wrap items-center gap-1.5 shrink-0">
                     ${r.producto_id ? `
                       <button type="button" onclick="addToAppCart(${r.producto_id}, 'CAJA'); closeAppInteractiveVitalsModal();" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs cursor-pointer">
                         🛒 Al Carrito
                       </button>
                     ` : ''}
+                    <button type="button" onclick="editChronicFromApp(${r.id || 0})" class="px-2.5 py-1.5 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-900 font-bold text-xs cursor-pointer">✏️ Editar</button>
+                    <button type="button" onclick="deleteChronicFromApp(${r.id || 0})" class="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-xs cursor-pointer">🗑️ Borrar</button>
                     <a href="${r.whatsapp_url || r.wa_link || '#'}" target="_blank" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer">
                       💬 Pedir por WhatsApp
                     </a>
@@ -3607,16 +3743,20 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
                 <span>✅</span> <span>Tus tratamientos crónicos están al día</span>
               </div>
               <p class="text-xs text-emerald-800">
-                Tienes <strong>${todosMisCronicos.length} medicamento(s) crónico(s)</strong> registrado(s). Tu próxima compra aún no está próxima. FarmaIA te avisará de forma automática en la app cuando falten 5 días.
+                Tienes <strong>${todosMisCronicos.length} medicamento(s) crónico(s)</strong> registrado(s). Tu próxima compra aún no está próxima. Te avisaremos automáticamente en la app cuando falten 5 días.
               </p>
               <div class="space-y-2 pt-2">
                 ${todosMisCronicos.map(r => `
-                  <div class="p-3 rounded-xl bg-white border border-emerald-200 flex items-center justify-between text-xs">
+                  <div class="p-3 rounded-xl bg-white border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div>
                       <span class="font-bold text-slate-900">💊 ${r.medicamento_nombre}</span>
                       <span class="text-slate-500 block text-[11px]">Próxima compra: ${r.fecha_proximo_vencimiento_tratamiento || r.fecha_proximo_vencimiento} (faltan ${r.dias_restantes} días)</span>
                     </div>
-                    <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">Al día</span>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">Al día</span>
+                      <button type="button" onclick="editChronicFromApp(${r.id || 0})" class="px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-900 font-bold text-[10px] cursor-pointer" title="Cambiar medicamento o principio activo">✏️ Editar</button>
+                      <button type="button" onclick="deleteChronicFromApp(${r.id || 0})" class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[10px] cursor-pointer" title="Borrar medicamento crónico">🗑️ Borrar</button>
+                    </div>
                   </div>
                 `).join('')}
               </div>
@@ -3631,6 +3771,152 @@ async function loadAppChronic5DayReminders(autoBannerOnly = false) {
         banner.style.display = 'none';
       }
     });
+}
+
+window._cachedAppChronicList = [];
+function _saveAppChronicCache(list) {
+  window._cachedAppChronicList = Array.isArray(list) ? list : [];
+}
+
+window.editChronicFromApp = function(id) {
+  const rec = (window._cachedAppChronicList || []).find((x) => Number(x.id) === Number(id));
+  if (!rec) {
+    if (typeof openChronicPatientModal === 'function') openChronicPatientModal();
+    return;
+  }
+  if (typeof openChronicPatientModal === 'function') openChronicPatientModal();
+  const setVal = (eid, val) => { const el = document.getElementById(eid); if (el && val != null) el.value = val; };
+  setVal('pac-chronic-name', rec.paciente_nombre || rec.nombre || '');
+  setVal('pac-chronic-phone', rec.paciente_telefono || rec.telefono || '');
+  setVal('pac-chronic-cedula', rec.paciente_cedula || rec.cedula || '');
+  setVal('pac-chronic-med', rec.medicamento_nombre || '');
+  setVal('pac-chronic-pa', rec.principio_activo || '');
+  setVal('pac-chronic-prod-id', rec.producto_id || 0);
+  if (rec.diagnostico) setVal('pac-chronic-diag', rec.diagnostico);
+  showToast('✏️ Edita el medicamento o principio activo y guarda los cambios.');
+};
+
+window.deleteChronicFromApp = async function(id) {
+  if (!id) return;
+  if (!confirm('¿Deseas borrar este medicamento crónico de tu lista?')) return;
+  try {
+    const res = await fetch('/api/chronic-patients/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ farmacia_id: getActiveAppPharmacyId(), paciente_cronico_id: Number(id) }),
+    });
+    const data = await res.json();
+    if (data && data.ok) {
+      showToast('🗑️ Medicamento crónico eliminado.');
+      loadAppChronic5DayReminders(false);
+    } else {
+      showToast(data.error || 'No se pudo borrar.', 'error');
+    }
+  } catch (e) {
+    showToast('Error de conexión al borrar.', 'error');
+  }
+};
+
+window._appSelectedRecipeFileName = '';
+window._appSelectedRecipeUrl = '';
+window.handleAppRecipePhotoSelected = async function(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  window._appSelectedRecipeFileName = file.name;
+  const wrap = document.getElementById('app-receta-preview-wrap');
+  const img = document.getElementById('app-receta-preview-img');
+  const lbl = document.getElementById('app-receta-file-name');
+  const reader = new FileReader();
+  reader.onload = async (ev) => {
+    const dataUrl = ev.target.result;
+    if (img) img.src = dataUrl;
+    if (wrap) wrap.classList.remove('hidden');
+    if (lbl) lbl.textContent = `Foto lista: ${file.name} (subiendo...)`;
+    try {
+      const res = await fetch('/api/upload-prescription', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          farmacia_id: getActiveAppPharmacyId(),
+          filename: file.name,
+          image_data: dataUrl,
+          cliente_nombre: (currentPatient && currentPatient.nombre_completo) || localStorage.getItem('davalsi_chronic_name') || 'Paciente App',
+          cliente_telefono: (currentPatient && currentPatient.telefono) || localStorage.getItem('davalsi_chronic_phone') || '',
+        }),
+      });
+      const d = await res.json();
+      if (d && d.ok) {
+        window._appSelectedRecipeUrl = d.url || d.file_url || '';
+        if (lbl) lbl.textContent = `✅ Receta guardada: ${file.name}. Pulsa enviar por WhatsApp.`;
+      } else {
+        if (lbl) lbl.textContent = `📷 Foto lista: ${file.name}. Adjúntala al abrir WhatsApp.`;
+      }
+    } catch (e) {
+      if (lbl) lbl.textContent = `📷 Foto lista: ${file.name}. Adjúntala al abrir WhatsApp.`;
+    }
+  };
+  reader.readAsDataURL(file);
+};
+
+window.sendAppRecipeViaWhatsApp = function() {
+  const rawPhone =
+    (state.pharmacyConfig && state.pharmacyConfig.telefono_whatsapp) ||
+    (state.activePharmacy && state.activePharmacy.telefono_whatsapp) ||
+    '18095550199';
+  let digits = String(rawPhone).replace(/\D/g, '');
+  if (digits.length === 10 && /^(809|829|849)/.test(digits)) digits = '1' + digits;
+  const note = (document.getElementById('app-receta-wa-note')?.value || '').trim();
+  const patientName = (currentPatient && currentPatient.nombre_completo) || localStorage.getItem('davalsi_chronic_name') || 'Paciente';
+  const lines = [
+    `Hola, soy *${patientName}* y envío mi receta médica desde la App.`,
+    window._appSelectedRecipeUrl ? `Enlace de receta: ${window.location.origin}${window._appSelectedRecipeUrl}` : (window._appSelectedRecipeFileName ? `(Adjunto foto: ${window._appSelectedRecipeFileName})` : '(Adjunto foto de mi receta a continuación)'),
+  ];
+  if (note) lines.push(`Nota: ${note}`);
+  window.open(`https://wa.me/${digits}?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
+  showToast('💬 Abriendo WhatsApp para enviar tu receta a la farmacia.');
+};
+
+async function loadMyPharmacyVitalsHistory() {
+  const listEl = document.getElementById('app-my-vitals-history-list');
+  if (!listEl) return;
+  const qInp = document.getElementById('app-my-vitals-search');
+  const q = (qInp ? qInp.value : '').trim()
+    || (currentPatient && (currentPatient.telefono || currentPatient.cedula || currentPatient.nombre_completo))
+    || localStorage.getItem('davalsi_chronic_phone')
+    || '';
+  if (!q) {
+    listEl.innerHTML = `<div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">Ingresa tu teléfono, cédula o nombre para consultar los signos vitales tomados en farmacia.</div>`;
+    return;
+  }
+  listEl.innerHTML = `<div class="p-4 text-xs text-slate-400 text-center">⏳ Consultando tus registros en farmacia...</div>`;
+  try {
+    const fid = getActiveAppPharmacyId();
+    const res = await fetch(`/api/pharmaceutical-care?farmacia_id=${fid}&q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    const recs = (data && data.ok && Array.isArray(data.records)) ? data.records : [];
+    if (!recs.length) {
+      listEl.innerHTML = `<div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">No se encontraron tomas registradas en farmacia para "${q}".</div>`;
+      return;
+    }
+    listEl.innerHTML = recs.map(r => `
+      <div class="p-3 rounded-2xl bg-slate-50 border border-teal-200 space-y-1 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <strong class="text-slate-900">${r.nombre_servicio || 'Control de Signos Vitales'}</strong>
+          <span class="text-[10px] font-mono text-slate-500">${r.fecha_toma || ''} ${r.hora_toma || ''}</span>
+        </div>
+        <div class="flex flex-wrap gap-2 text-[11px] font-bold text-slate-700">
+          ${r.presion_sistolica ? `<span>🩺 PA: ${r.presion_sistolica}/${r.presion_diastolica || '-'} mmHg</span>` : ''}
+          ${r.pulso_bpm ? `<span>💓 Pulso: ${r.pulso_bpm} lpm</span>` : ''}
+          ${r.glicemia_mg_dl ? `<span>🩸 Glicemia: ${r.glicemia_mg_dl} mg/dL</span>` : ''}
+          ${r.peso_kg ? `<span>⚖️ Peso: ${r.peso_kg} kg</span>` : ''}
+          ${r.talla_cm ? `<span>📏 Talla: ${r.talla_cm} cm</span>` : ''}
+        </div>
+        ${r.observaciones ? `<p class="text-[11px] text-slate-600">${r.observaciones}</p>` : ''}
+      </div>
+    `).join('');
+  } catch (e) {
+    listEl.innerHTML = `<div class="p-4 text-xs text-rose-600 text-center">No se pudo consultar el historial de signos vitales.</div>`;
+  }
 }
 
 async function savePatientVitalsFromApp() {
@@ -3763,47 +4049,6 @@ function handleAppGuideFormSubmit(event) {
   askAppGuideQuestion(inp.value.trim());
 }
 
-async function askAppGuideQuestion(questionText) {
-  const box = document.getElementById('app-ai-guide-answer');
-  const inp = document.getElementById('app-ai-guide-input');
-  if (inp) inp.value = questionText;
-  if (!box) return;
-
-  box.innerHTML = `<div class="text-xs text-teal-300 font-bold">🤖 Preparando guía paso a paso...</div>`;
-
-  try {
-    const res = await fetch('/api/ai/ask-app-guide', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        farmacia_id: getActiveAppPharmacyId(),
-        question: questionText
-      })
-    });
-    const data = await res.json();
-    if (!data.ok) return;
-
-    const actionsHtml = (data.botones_accion || []).map(b => `
-      <button type="button" onclick="runAppGuideAction('${b.accion}')" class="px-3 py-1.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-black text-xs cursor-pointer transition">
-        ${b.texto}
-      </button>
-    `).join('');
-
-    box.innerHTML = `
-      <div class="space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px]">🤖 GUÍA FARMA-IA</span>
-          <span class="text-xs font-extrabold text-teal-300">${data.titulo || 'Ayuda de la App'}</span>
-        </div>
-        <div class="text-xs text-slate-100 leading-relaxed whitespace-pre-line">${(data.respuesta || '').replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')}</div>
-        ${actionsHtml ? `<div class="flex flex-wrap items-center gap-2 pt-2">${actionsHtml}</div>` : ''}
-      </div>
-    `;
-  } catch (err) {
-    box.innerHTML = `<div class="text-xs text-rose-300 font-bold">Error al consultar guía: ${err.message}</div>`;
-  }
-}
-
 function runAppGuideAction(actionKey) {
   if (actionKey === 'ABRIR_CARRITO') {
     closeAppInteractiveVitalsModal();
@@ -3881,9 +4126,9 @@ async function handleCustomerComplaintSubmit(event) {
         </div>
 
         <div class="p-3.5 rounded-xl bg-slate-800/80 border border-teal-500/30 space-y-2">
-          <p class="text-xs text-teal-200 font-bold leading-relaxed">🤖 ${q.mensaje_respuesta_ia || 'Tu mensaje ha sido registrado.'}</p>
+          <p class="text-xs text-teal-200 font-bold leading-relaxed">✅ Tu mensaje ha sido registrado y enviado a gerencia.</p>
           <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400 pt-1 border-t border-slate-700/60">
-            <span><strong>Área clasificada por IA:</strong> ${q.area}</span>
+            <span><strong>Área:</strong> ${q.area || 'ATENCIÓN AL CLIENTE'}</span>
             <span class="text-emerald-400 font-extrabold">✓ Transmitido al Mostrador</span>
           </div>
         </div>
@@ -3921,300 +4166,14 @@ window.searchAppAiModalSubstitute = searchAppAiModalSubstitute;
 window.addSubstituteToAppCart = addSubstituteToAppCart;
 window.loadAppChronic5DayReminders = loadAppChronic5DayReminders;
 window.loadMyPharmacyVitalsHistory = loadMyPharmacyVitalsHistory;
-window.evaluateAppVitalsLive = evaluateAppVitalsLive;
 window.savePatientVitalsFromApp = savePatientVitalsFromApp;
 window.printAppVitalRecord = printAppVitalRecord;
-window.handleAppGuideFormSubmit = handleAppGuideFormSubmit;
-window.askAppGuideQuestion = askAppGuideQuestion;
 window.runAppGuideAction = runAppGuideAction;
 window.openDirectPharmacyWhatsAppHelp = openDirectPharmacyWhatsAppHelp;
 
 setTimeout(() => {
   loadAppChronic5DayReminders(true);
 }, 700);
-
-
-/* =========================================================================
-   COMPORTAMIENTO INTERACTIVO Y REACCIONES 3D DE FARMA-IA EN CADA FUNCIÓN
-   ========================================================================= */
-
-const FARMAIA_3D_DIALOGUES = {
-  welcome: [
-    "¡Hola! 👋 Soy <strong>FarmaIA 3D</strong>, tu copiloto de salud y compra de medicamentos.",
-    "¿Buscabas una marca y no la encuentras? 🧬 Te busco opciones con el mismo principio activo.",
-    "¿Tomas medicamentos todos los meses? ⏰ Te aviso 5 días antes para que no te falten.",
-    "¿Quieres tomar tu presión, azúcar, peso o talla? ❤️‍🩹 Puedes revisarlos o medirlos aquí."
-  ],
-  principio_activo: [
-    "¡Modo Principio Activo activado! 🧬 Si no encuentras la marca exacta, dime qué necesitas y te recomendaré opciones equivalentes en stock.",
-    "Revisando moléculas y bioequivalencias farmacéuticas en inventario... 🔍"
-  ],
-  cronicos_5d: [
-    "¡Modo Recordatorio Crónico activado! ⏰ Estoy monitoreando tus tratamientos continuos para avisarte 5 días antes.",
-    "Así nunca te quedarás sin medicación y podrás pedirla en 1 clic o por WhatsApp 📲"
-  ],
-  presion_azucar_peso: [
-    "¡Modo Monitoreo Clínico 3D activo! ❤️‍🩹 Revisemos tu Presión Arterial, Azúcar, Peso, Talla e IMC.",
-    "Recuerda estar en reposo al menos 5 minutos antes de la toma para mayor precisión clínica 🩺"
-  ],
-  guia_app_whatsapp: [
-    "¡Aquí estoy para guiarte! 📲 Te explico cómo comprar por unidad/blíster/caja y cómo coordinar por WhatsApp.",
-    "Puedes enviarnos recetas médicas, seguros ARS o recibos de transferencia directamente por el chat 💬"
-  ]
-};
-
-function setFarmaIa3dSpeech(text, durationMs = 6000) {
-  return;
-  const bubble = document.getElementById('farmaia-bubble-msg');
-  const bubbleText = document.getElementById('farmaia-bubble-text');
-  if (!bubble || !bubbleText) return;
-  bubbleText.innerHTML = text;
-  bubble.classList.remove('hidden');
-  bubble.classList.add('flex');
-  if (durationMs > 0) {
-    if (window._farmaiaBubbleTimer) clearTimeout(window._farmaiaBubbleTimer);
-    window._farmaiaBubbleTimer = setTimeout(() => {
-      // keep visible or cycle randomly
-    }, durationMs);
-  }
-}
-
-function triggerFarmaIaReaction(role) {
-  return;
-  if (window.farmaIaModal3D) {
-    window.farmaIaModal3D.setMode(role);
-    window.farmaIaModal3D.triggerSalute();
-  }
-  if (window.farmaIaFab3D) {
-    window.farmaIaFab3D.setMode(role);
-  }
-  const quotes = FARMAIA_3D_DIALOGUES[role] || FARMAIA_3D_DIALOGUES.welcome;
-  const chosen = quotes[Math.floor(Math.random() * quotes.length)];
-  setFarmaIa3dSpeech(chosen);
-
-  // Play gentle pulse animation on 3D avatar
-  const avatars = document.querySelectorAll('.farmaia-3d-avatar');
-  avatars.forEach(img => {
-    img.style.transform = 'scale(1.18) rotate(3deg)';
-    setTimeout(() => { img.style.transform = ''; }, 450);
-  });
-}
-
-function toggleFarmaIaFabMenu() {
-  const modal = document.getElementById('modal-app-interactive-vitals');
-  if (modal && !modal.classList.contains('hidden')) {
-    closeAppInteractiveVitalsModal();
-  } else {
-    triggerFarmaIaReaction('welcome');
-    openAppAiAssistantModal('guia_app_whatsapp');
-  }
-}
-
-window.setFarmaIa3dSpeech = setFarmaIa3dSpeech;
-window.triggerFarmaIaReaction = triggerFarmaIaReaction;
-window.toggleFarmaIaFabMenu = toggleFarmaIaFabMenu;
-
-
-/* =========================================================================
-   INICIALIZACIÓN DEL MOTOR 3D EN LA APP DE PACIENTES
-   ========================================================================= */
-function initFarmaIa3dViewers() {
-  return;
-  if (typeof FarmaIa3DViewer === 'undefined' || typeof THREE === 'undefined') return;
-
-  // 1. Floating Action Button 3D avatar
-  if (!window.farmaIaFab3D && document.getElementById('farmaia-fab-3d-canvas')) {
-    try {
-      window.farmaIaFab3D = new FarmaIa3DViewer('farmaia-fab-3d-canvas', {
-        width: 80,
-        height: 80,
-        interactive: false,
-        initialMode: 'idle'
-      });
-    } catch (e) {
-      console.warn('Error inicializando 3D FAB:', e);
-    }
-  }
-
-  // 2. Modal Header 3D Interactive Robot
-  if (!window.farmaIaModal3D && document.getElementById('farmaia-modal-3d-canvas')) {
-    try {
-      window.farmaIaModal3D = new FarmaIa3DViewer('farmaia-modal-3d-canvas', {
-        width: 80,
-        height: 80,
-        interactive: true,
-        initialMode: 'welcome'
-      });
-    } catch (e) {
-      console.warn('Error inicializando 3D Modal:', e);
-    }
-  }
-}
-
-// Hook tab switch to update 3D Robot modes
-const origSwitchAppAiTab = window.switchAppAiTab;
-
-window.addEventListener('DOMContentLoaded', () => {
-  setTimeout(initFarmaIa3dViewers, 300);
-});
-setTimeout(initFarmaIa3dViewers, 800);
-
-
-// =========================================================================
-// MÓDULO APP: OCR DE RECETAS MÉDICAS CON VISIÓN IA Y ALERGIAS
-// =========================================================================
-
-window.appCurrentOcrReceta = null;
-
-async function executeAppRecetaOcr(demoFilename) {
-  const loading = document.getElementById('app-ocr-loading');
-  const results = document.getElementById('app-ocr-results');
-  if (loading) loading.classList.remove('hidden');
-  if (results) results.classList.add('hidden');
-
-  try {
-    const fId = (state.activePharmacy && state.activePharmacy.id) ? state.activePharmacy.id : 1;
-    const res = await fetch('/api/receta/ocr-procesar', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        farmacia_id: fId,
-        image_data: demoFilename,
-        patient_cedula: ''
-      })
-    });
-    const data = await res.json();
-    renderAppOcrResults(data);
-  } catch (err) {
-    showToast('Error al analizar receta: ' + err.message, 'error');
-  } finally {
-    if (loading) loading.classList.add('hidden');
-  }
-}
-
-function handleAppCustomRecetaFile(input) {
-  if (!input.files || !input.files[0]) return;
-  const file = input.files[0];
-  const reader = new FileReader();
-  reader.onload = async function(e) {
-    const base64 = e.target.result;
-    const loading = document.getElementById('app-ocr-loading');
-    const results = document.getElementById('app-ocr-results');
-    if (loading) loading.classList.remove('hidden');
-    if (results) results.classList.add('hidden');
-
-    try {
-      const fId = (state.activePharmacy && state.activePharmacy.id) ? state.activePharmacy.id : 1;
-      const res = await fetch('/api/receta/ocr-procesar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          farmacia_id: fId,
-          image_data: base64,
-          patient_cedula: ''
-        })
-      });
-      const data = await res.json();
-      renderAppOcrResults(data);
-    } catch (err) {
-      showToast('Error al leer la foto: ' + err.message, 'error');
-    } finally {
-      if (loading) loading.classList.add('hidden');
-    }
-  };
-  reader.readAsDataURL(file);
-}
-
-function renderAppOcrResults(data) {
-  if (!data.ok) {
-    showToast('No se pudo procesar la receta.', 'error');
-    return;
-  }
-  window.appCurrentOcrReceta = data;
-
-  const results = document.getElementById('app-ocr-results');
-  const docTitle = document.getElementById('app-ocr-doc-title');
-  const diagText = document.getElementById('app-ocr-diag-text');
-  const patText = document.getElementById('app-ocr-patient-text');
-  const medsList = document.getElementById('app-ocr-meds-list');
-  const btnPreload = document.getElementById('app-btn-preload-recipe');
-
-  if (docTitle) docTitle.textContent = `${data.medico?.nombre || 'Médico'} • Exeq: ${data.medico?.exequatur || 'N/A'}`;
-  if (diagText) diagText.textContent = `Diagnóstico: ${data.medico?.diagnostico || 'Consulta Médica'}`;
-  if (patText) patText.textContent = `Paciente: ${data.paciente?.nombre || 'Tú'} (Cédula: ${data.paciente?.cedula || 'N/A'})`;
-
-  let approvedCount = 0;
-  if (medsList) {
-    medsList.innerHTML = (data.medicamentos_prescritos || []).map(m => {
-      const isBlocked = m.alerta_alergia;
-      if (!isBlocked && m.en_stock) approvedCount++;
-      return `
-        <div class="p-3.5 rounded-2xl ${isBlocked ? 'bg-rose-50 border-2 border-rose-400' : 'bg-white border border-slate-200'} shadow-xs space-y-2">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <p class="font-extrabold text-slate-900 text-xs">${m.nombre_recetado}</p>
-              <p class="text-[10px] text-slate-500 font-mono">Principio: ${m.principio_activo} • ${m.dosis}</p>
-              <p class="text-xs text-indigo-900 font-medium mt-1">📋 ${m.posologia}</p>
-            </div>
-            <div class="text-right shrink-0">
-              <span class="font-bold text-xs text-slate-900 block">$${(m.precio_unitario).toFixed(2)} USD</span>
-              <span class="text-[9px] ${m.en_stock ? 'text-emerald-700 font-bold' : 'text-rose-600 font-bold'}">${m.en_stock ? 'En Stock' : 'Agotado'}</span>
-            </div>
-          </div>
-
-          ${isBlocked ? `
-            <div class="p-2.5 rounded-xl bg-rose-100/80 border border-rose-300 text-rose-950 text-xs space-y-1">
-              <p class="font-black flex items-center gap-1.5 text-rose-800">
-                <span>⛔ ALERTA CLÍNICA:</span>
-                <span>${m.motivo_seguridad}</span>
-              </p>
-              ${m.alternativas_seguras && m.alternativas_seguras.length ? `
-                <div class="pt-1 flex items-center justify-between text-[11px]">
-                  <span class="font-bold text-teal-900">Sugerencia médica segura:</span>
-                  <span class="px-2 py-0.5 rounded-md bg-teal-600 text-white font-extrabold text-[10px]">${m.alternativas_seguras[0].nombre}</span>
-                </div>
-              ` : ''}
-            </div>
-          ` : `
-            <div class="flex items-center justify-between pt-1 border-t border-slate-100 text-[10px]">
-              <span class="text-emerald-700 font-extrabold flex items-center gap-1"><span>✅</span> <span>Seguro para tu salud</span></span>
-              <span class="text-slate-400">Verificado por el sistema</span>
-            </div>
-          `}
-        </div>
-      `;
-    }).join('');
-  }
-
-  if (btnPreload) {
-    btnPreload.innerHTML = `<span>🛒 Agregar al Pedido (${approvedCount} Medicamento${approvedCount === 1 ? '' : 's'} Seguro${approvedCount === 1 ? '' : 's'})</span>`;
-  }
-  if (results) results.classList.remove('hidden');
-}
-
-function preloadAppRecipeToCart() {
-  if (!window.appCurrentOcrReceta) return;
-  const data = window.appCurrentOcrReceta;
-  let countAdded = 0;
-
-  for (const m of (data.medicamentos_prescritos || [])) {
-    if (!m.alerta_alergia && m.producto_id) {
-      const p = (state.products || []).find(x => x.id === m.producto_id);
-      if (p) {
-        addToCart(p, 'UNIDAD');
-        countAdded++;
-      }
-    }
-  }
-
-  closeAppAiAssistantModal();
-  showToast(`✅ ${countAdded} medicamento(s) seguro(s) agregado(s) a tu pedido.`);
-  openCartDrawer();
-}
-
-window.executeAppRecetaOcr = executeAppRecetaOcr;
-window.handleAppCustomRecetaFile = handleAppCustomRecetaFile;
-window.preloadAppRecipeToCart = preloadAppRecipeToCart;
 
 // ============================================================================
 // BUZÓN OFICIAL DE QUEJAS Y SUGERENCIAS (SECCIÓN APARTE)
@@ -4234,7 +4193,7 @@ async function handleCustomerComplaintSubmitAparte(event) {
 
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '<span>🤖 Enviando a gerencia...</span>';
+    btn.innerHTML = '<span>📨 Enviando a gerencia...</span>';
   }
 
   try {
@@ -4262,12 +4221,12 @@ async function handleCustomerComplaintSubmitAparte(event) {
             <span class="font-extrabold text-sm text-emerald-300">Ticket Registrado: #${q.codigo_ticket || 'TK-DAVALSI'}</span>
           </div>
           <span class="px-2.5 py-0.5 rounded-full bg-rose-500/30 text-rose-200 text-[10px] font-black border border-rose-400/40">
-            ${q.sentimiento_ia || 'REVISIÓN PRIORITARIA'}
+            ${q.gravedad || 'REVISIÓN PRIORITARIA'}
           </span>
         </div>
         <div class="space-y-2 text-xs">
           <p class="text-slate-200 font-semibold leading-relaxed">
-            ${q.respuesta_ia || '¡Gracias por comunicarte! Tu mensaje ha sido recibido de forma segura y transferido de inmediato al equipo de gerencia y regencia farmacéutica de Farmacia Davalsi. Te contactaremos vía WhatsApp para brindarte una solución satisfactoria.'}
+            ${'¡Gracias por comunicarte! Tu mensaje ha sido recibido de forma segura y transferido de inmediato al equipo de gerencia y regencia farmacéutica de Farmacia Davalsi. Te contactaremos vía WhatsApp para brindarte una solución satisfactoria.'}
           </p>
           <div class="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between text-[11px] text-slate-300">
             <span>📞 Contacto de seguimiento: <strong>${telefono}</strong></span>
@@ -4298,7 +4257,7 @@ window.handleCustomerComplaintSubmitAparte = handleCustomerComplaintSubmitAparte
 
 
 /* =========================================================================
-   ADHERENCIA TERAPÉUTICA FARMA 3D: RECORDATORIOS A 5 DÍAS Y REPETIR PEDIDO
+   ADHERENCIA TERAPÉUTICA: RECORDATORIOS A 5 DÍAS Y REPETIR PEDIDO
    ========================================================================= */
 
 async function checkPatientAdherenceReminders() {
@@ -4320,37 +4279,8 @@ async function checkPatientAdherenceReminders() {
     }
 
     if (!match) return;
+    return;
 
-    // 2. Proyectar diálogo con Farma 3D si faltan <= 5 días
-    const bubbleMsg = "Hola, noté que te quedan pocos días de tu tratamiento. ¿Deseas preparar tu pedido mensual con tu descuento habitual?";
-    
-    // Si existe el widget Farma 3D flotante
-    if (window.farma3DWidget) {
-      window.farma3DWidget.setDialogue(bubbleMsg, 'AMARILLO', false);
-    }
-    
-    // Además proyectar en el globo de texto superior de la App con botón de Repetir Pedido
-    const appBubble = document.getElementById('farmaia-bubble-msg');
-    const appBubbleText = document.getElementById('farmaia-bubble-text');
-    if (appBubble && appBubbleText) {
-      appBubbleText.innerHTML = `
-        <div class="space-y-1.5">
-          <p class="leading-tight">
-            <strong>Hola</strong>, noté que te quedan pocos días de tu tratamiento de <strong>${match.medicamento_nombre}</strong>. ¿Deseas preparar tu pedido mensual con tu descuento habitual?
-          </p>
-          <div class="flex items-center gap-2 pt-1">
-            <button type="button" onclick="quickRepeatChronicOrder(${match.producto_id}, '${escapeJsQuotes(match.medicamento_nombre)}', ${match.precio_final_fidelizado})" class="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-black text-[11px] shadow-xs cursor-pointer">
-              ⚡ [Repetir pedido] (RD$ ${parseFloat(match.precio_final_fidelizado).toFixed(2)})
-            </button>
-            <button type="button" onclick="this.closest('#farmaia-bubble-msg').classList.add('hidden')" class="px-2 py-0.5 rounded text-[10px] text-slate-500 hover:text-slate-700">
-              Cerrar
-            </button>
-          </div>
-        </div>
-      `;
-      appBubble.classList.remove('hidden');
-      appBubble.classList.add('flex');
-    }
   } catch (err) {
     console.warn('[Adherencia] Error al verificar recordatorios a 5 días:', err);
   }
@@ -4625,6 +4555,100 @@ function closePatientOrdersModal() {
   modal.classList.add('hidden');
   modal.classList.remove('flex');
 }
+
+function reorderSingleItem(productId, presentacion) {
+  const product = (state.products || []).find((p) => Number(p.id) === Number(productId));
+  if (!product) {
+    showToast('Este medicamento ya no está disponible en el catálogo.', 'error');
+    return;
+  }
+  const pres = presentacion || 'UNIDAD';
+  if (typeof addToAppCartDirect === 'function') {
+    addToAppCartDirect(product.id, pres);
+    return;
+  }
+  const existing = (state.appCart || []).find(
+    (i) => i.product && Number(i.product.id) === Number(product.id) && i.presentacion === pres
+  );
+  if (existing) existing.cantidad += 1;
+  else state.appCart.push({ product, presentacion: pres, cantidad: 1 });
+  if (typeof saveAppCart === 'function') saveAppCart();
+  if (typeof updateAppCartUI === 'function') updateAppCartUI();
+  showToast(`✅ ${product.nombre_comercial} (${pres}) agregado al carrito.`);
+}
+window.reorderSingleItem = reorderSingleItem;
+
+async function loadBuyAgainStrip() {
+  const sec = document.getElementById('section-buy-again');
+  const grid = document.getElementById('buy-again-grid');
+  if (!sec || !grid) return;
+
+  const phone = (typeof currentPatient !== 'undefined' && currentPatient && currentPatient.telefono)
+    || localStorage.getItem('davalsi_chronic_phone')
+    || '';
+  const name = (typeof currentPatient !== 'undefined' && currentPatient && currentPatient.nombre_completo)
+    || localStorage.getItem('davalsi_chronic_name')
+    || '';
+  if (!phone && !name) {
+    sec.classList.add('hidden');
+    return;
+  }
+
+  try {
+    const params = new URLSearchParams();
+    params.set('farmacia_id', String(getActiveAppPharmacyId()));
+    if (phone) params.set('telefono', phone);
+    if (name) params.set('nombre', name);
+    const res = await fetch(`/api/patient/orders?${params.toString()}`);
+    const data = await res.json();
+    if (!data || !data.ok || !Array.isArray(data.orders) || data.orders.length === 0) {
+      sec.classList.add('hidden');
+      return;
+    }
+
+    const seen = new Set();
+    const recentItems = [];
+    for (const o of data.orders) {
+      for (const it of (o.items || [])) {
+        const key = `${it.producto_id || it.nombre_comercial}_${it.presentacion || 'UNIDAD'}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const live = (state.products || []).find(
+          (p) => (it.producto_id && Number(p.id) === Number(it.producto_id))
+            || normalizeSearchText(p.nombre_comercial) === normalizeSearchText(it.nombre_comercial)
+        );
+        if (!live || (live.vencimiento && live.vencimiento.vencido)) continue;
+        if (!live.inventario || live.inventario.stock_total_unidades <= 0) continue;
+        const pres = it.presentacion || 'UNIDAD';
+        const price = (live.precios_presentacion && live.precios_presentacion[pres]) || live.precio_base;
+        recentItems.push({ live, pres, price });
+        if (recentItems.length >= 6) break;
+      }
+      if (recentItems.length >= 6) break;
+    }
+
+    if (recentItems.length === 0) {
+      sec.classList.add('hidden');
+      return;
+    }
+
+    grid.innerHTML = recentItems.map(({ live, pres, price }) => `
+      <div class="min-w-[185px] max-w-[210px] shrink-0 p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-2">
+        <div>
+          <p class="font-extrabold text-xs text-slate-900 leading-snug line-clamp-2">${live.nombre_comercial}</p>
+          <p class="text-[10px] font-bold text-slate-500 mt-0.5">${pres} · <strong class="text-emerald-700 font-mono">${formatRD(price)}</strong></p>
+        </div>
+        <button type="button" onclick="reorderSingleItem(${live.id}, '${pres}')" class="w-full py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] shadow-xs cursor-pointer transition">
+          + Reordenar
+        </button>
+      </div>
+    `).join('');
+    sec.classList.remove('hidden');
+  } catch (e) {
+    sec.classList.add('hidden');
+  }
+}
+window.loadBuyAgainStrip = loadBuyAgainStrip;
 
 async function loadPatientOrders() {
   const listEl = document.getElementById('patient-orders-list');
@@ -5467,8 +5491,16 @@ async function handlePatientForgotSendCode(event) {
   const email = document.getElementById('pac-forgot-email')?.value.trim() || '';
   const infoEl = document.getElementById('pac-forgot-info');
   const errEl = document.getElementById('pac-forgot-error');
+  const btnEl = document.getElementById('btn-pac-forgot-send');
   if (infoEl) infoEl.classList.add('hidden');
   if (errEl) errEl.classList.add('hidden');
+  if (!email) return;
+
+  const prevBtnText = btnEl ? btnEl.textContent : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Enviando...';
+  }
 
   try {
     const res = await fetch('/api/patient/auth/forgot-password', {
@@ -5484,21 +5516,37 @@ async function handlePatientForgotSendCode(event) {
       }
       return;
     }
+    const sentToInbox = Boolean(data.email_sent || data.smtp_sent);
+    const codeInp = document.getElementById('pac-forgot-code');
     if (infoEl) {
-      infoEl.textContent = data.smtp_sent
-        ? `📧 Código enviado a ${email}. Revisa tu bandeja de entrada.`
-        : `📧 Código de verificación generado para ${email}: ${data.verification_code}`;
+      if (sentToInbox) {
+        infoEl.textContent = `✅ Código enviado a ${email}. Revisa tu bandeja de entrada o carpeta de Spam.`;
+      } else if (data.verification_code) {
+        infoEl.textContent = `⚠️ Correo saliente aún no configurado en el servidor. Código temporal generado para ${email}: ${data.verification_code}`;
+      } else {
+        infoEl.textContent = data.message || `Código generado para ${email}.`;
+      }
       infoEl.classList.remove('hidden');
     }
-    if (data.verification_code) {
-      const codeInp = document.getElementById('pac-forgot-code');
-      if (codeInp && !codeInp.value) codeInp.value = data.verification_code;
+    if (codeInp) {
+      if (data.verification_code) {
+        // Siempre actualizar al código más reciente si el usuario pide uno nuevo
+        codeInp.value = data.verification_code;
+      } else if (sentToInbox) {
+        codeInp.value = '';
+        codeInp.focus();
+      }
     }
-    showToast('Código de verificación listo.', 'success');
+    showToast(sentToInbox ? 'Código enviado a tu correo.' : 'Código de verificación listo.', 'success');
   } catch (e) {
     if (errEl) {
       errEl.textContent = 'Error de conexión al solicitar código.';
       errEl.classList.remove('hidden');
+    }
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = prevBtnText || '📧 Enviar Código';
     }
   }
 }
@@ -5538,3 +5586,201 @@ async function handlePatientResetPassword(event) {
     }
   }
 }
+
+window.handlePatientForgotSendCode = handlePatientForgotSendCode;
+window.handlePatientResetPassword = handlePatientResetPassword;
+
+// ============================================================================
+// CONFIGURACIÓN DE CUENTA DEL PACIENTE (EDITAR TELÉFONO/CORREO Y BORRAR CUENTA)
+// ============================================================================
+
+function openPatientAccountSettingsModal() {
+  if (!currentPatient || !currentPatient.nombre_completo) {
+    showToast('Inicia sesión primero para configurar tu cuenta.', 'info');
+    openPatientAuthModal();
+    return;
+  }
+  const modal = document.getElementById('modal-patient-account-settings');
+  if (!modal) return;
+
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  setVal('pac-cfg-nombre', currentPatient.nombre_completo);
+  setVal('pac-cfg-tel', currentPatient.telefono);
+  setVal('pac-cfg-cedula', currentPatient.cedula);
+  setVal('pac-cfg-email', currentPatient.email);
+  setVal('pac-cfg-dir', currentPatient.direccion_frecuente);
+  setVal('pac-cfg-clave-actual', '');
+  setVal('pac-cfg-clave-nueva', '');
+  setVal('pac-cfg-delete-pwd', '');
+
+  ['pac-cfg-error', 'pac-cfg-success', 'pac-cfg-delete-error'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  });
+
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closePatientAccountSettingsModal() {
+  const modal = document.getElementById('modal-patient-account-settings');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+async function handleUpdatePatientAccount(event) {
+  if (event && event.preventDefault) event.preventDefault();
+  const errEl = document.getElementById('pac-cfg-error');
+  const okEl = document.getElementById('pac-cfg-success');
+  const btn = document.getElementById('btn-pac-cfg-save');
+  if (errEl) errEl.classList.add('hidden');
+  if (okEl) okEl.classList.add('hidden');
+
+  const token = sessionStorage.getItem('farmasys_patient_token') || '';
+  if (!token) {
+    if (errEl) {
+      errEl.textContent = 'Tu sesión expiró. Cierra sesión e inicia nuevamente para guardar cambios.';
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+
+  const payload = {
+    nombre_completo: document.getElementById('pac-cfg-nombre')?.value.trim() || '',
+    telefono: document.getElementById('pac-cfg-tel')?.value.trim() || '',
+    cedula: document.getElementById('pac-cfg-cedula')?.value.trim() || '',
+    email: document.getElementById('pac-cfg-email')?.value.trim() || '',
+    direccion_frecuente: document.getElementById('pac-cfg-dir')?.value.trim() || '',
+    clave_actual: document.getElementById('pac-cfg-clave-actual')?.value.trim() || '',
+    nueva_clave: document.getElementById('pac-cfg-clave-nueva')?.value.trim() || '',
+  };
+
+  const prevTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Guardando...'; }
+
+  try {
+    const res = await fetch('/api/patient/account/update', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      if (errEl) {
+        errEl.textContent = data.error || 'No se pudieron guardar los cambios.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    currentPatient = data.patient;
+    sessionStorage.setItem('farmasys_patient_session', JSON.stringify(data.patient));
+    if (data.token) sessionStorage.setItem('farmasys_patient_token', data.token);
+    if (data.patient && data.patient.telefono) {
+      localStorage.setItem('davalsi_chronic_phone', data.patient.telefono);
+    }
+    updatePatientHeaderUI();
+    prefillPatientData();
+
+    const cAct = document.getElementById('pac-cfg-clave-actual');
+    const cNew = document.getElementById('pac-cfg-clave-nueva');
+    if (cAct) cAct.value = '';
+    if (cNew) cNew.value = '';
+
+    if (okEl) {
+      okEl.textContent = '✅ Tus datos fueron actualizados correctamente.';
+      okEl.classList.remove('hidden');
+    }
+    showToast('✅ Datos de tu cuenta actualizados.', 'success');
+  } catch (e) {
+    if (errEl) {
+      errEl.textContent = 'Error de conexión al guardar los cambios.';
+      errEl.classList.remove('hidden');
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = prevTxt || '💾 Guardar Cambios'; }
+  }
+}
+
+async function handleDeletePatientAccount(event) {
+  if (event && event.preventDefault) event.preventDefault();
+  const errEl = document.getElementById('pac-cfg-delete-error');
+  const btn = document.getElementById('btn-pac-cfg-delete');
+  if (errEl) errEl.classList.add('hidden');
+
+  const pwd = document.getElementById('pac-cfg-delete-pwd')?.value.trim() || '';
+  if (!pwd) {
+    if (errEl) {
+      errEl.textContent = 'Ingresa tu contraseña actual para confirmar.';
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+
+  if (!confirm('¿Estás seguro de BORRAR PERMANENTEMENTE tu cuenta? Esta acción no se puede deshacer.')) {
+    return;
+  }
+
+  const token = sessionStorage.getItem('farmasys_patient_token') || '';
+  if (!token) {
+    if (errEl) {
+      errEl.textContent = 'Tu sesión expiró. Inicia sesión nuevamente antes de eliminar tu cuenta.';
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+
+  const prevTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Eliminando cuenta...'; }
+
+  try {
+    const res = await fetch('/api/patient/account/delete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token,
+      },
+      body: JSON.stringify({ clave_actual: pwd }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      if (errEl) {
+        errEl.textContent = data.error || 'No se pudo eliminar la cuenta.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    closePatientAccountSettingsModal();
+    currentPatient = null;
+    sessionStorage.removeItem('farmasys_patient_session');
+    sessionStorage.removeItem('farmasys_patient_token');
+    localStorage.removeItem('davalsi_chronic_phone');
+    localStorage.removeItem('davalsi_chronic_name');
+    const buyAgainSec = document.getElementById('section-buy-again');
+    if (buyAgainSec) buyAgainSec.classList.add('hidden');
+    state.cart = [];
+    state.appCart = [];
+    if (typeof updateFloatingCartUI === 'function') updateFloatingCartUI();
+    if (typeof updateAppCartUI === 'function') updateAppCartUI();
+    updatePatientHeaderUI();
+    openPatientAuthModal();
+    showToast('🗑️ Tu cuenta fue eliminada permanentemente.', 'info');
+  } catch (e) {
+    if (errEl) {
+      errEl.textContent = 'Error de conexión al eliminar tu cuenta.';
+      errEl.classList.remove('hidden');
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = prevTxt || '🗑️ Borrar Mi Cuenta Permanentemente'; }
+  }
+}
+
+window.openPatientAccountSettingsModal = openPatientAccountSettingsModal;
+window.closePatientAccountSettingsModal = closePatientAccountSettingsModal;
+window.handleUpdatePatientAccount = handleUpdatePatientAccount;
+window.handleDeletePatientAccount = handleDeletePatientAccount;
