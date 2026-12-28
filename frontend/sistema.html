@@ -87,31 +87,6 @@
         transform: translateY(0) scale(1);
       }
     }
-
-    /* FarmaBot RD: Botones de Acción Rápida IA */
-    #contenedor-botones-rapidos {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      margin-top: 10px;
-    }
-
-    .btn-sugerencia-ia {
-      background: rgba(0, 210, 160, 0.15);
-      border: 1px solid #00D2A0;
-      color: #00D2A0;
-      border-radius: 6px;
-      padding: 6px 10px;
-      font-size: 12px;
-      text-align: left;
-      cursor: pointer;
-      transition: all 0.2s ease;
-    }
-
-    .btn-sugerencia-ia:hover {
-      background: #00D2A0;
-      color: #0b132b;
-    }
   </style>
 
 
@@ -393,6 +368,13 @@
             >
               <span>🔓</span> <span>Entrar al Sistema de la Farmacia</span>
             </button>
+            <button
+              type="button"
+              onclick="if(window.farmaBackup) window.farmaBackup.openRestoreModal();"
+              class="w-full py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-xs transition cursor-pointer flex items-center justify-center gap-2"
+            >
+              <span>📤</span> <span>Restaurar Respaldo Completo (.zip)</span>
+            </button>
           </div>
         </form>
       </div>
@@ -509,32 +491,14 @@
           <div class="sys-dropdown-menu absolute left-0 top-full pt-1.5 w-72 z-50">
             <div class="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-2 space-y-0.5">
               <span class="text-[10px] font-black uppercase tracking-wider text-sky-400 px-2 block mb-1">📦 Inventario</span>
-              <button type="button" id="sys-tab-inventario" onclick="closeAllSysDropdowns(); switchSysTab('inventario');" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>📦</span><span>Catálogo Inventario</span></span><span id="badge-sys-low-stock" class="hidden px-1.5 py-0.2 bg-rose-500 text-white font-extrabold rounded-full text-[10px]">0</span>
-              </button>
-              <button type="button" id="sys-tab-vencimientos" onclick="closeAllSysDropdowns(); switchSysTab('vencimientos');" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>⏳</span><span>Vencimientos (≤7m)</span></span><span id="badge-sys-expiry" class="hidden px-1.5 py-0.2 bg-orange-500 text-white font-extrabold rounded-full text-[10px]">0</span>
-              </button>
-              <button type="button" id="sys-tab-sinsalida" onclick="closeAllSysDropdowns(); filterSlowMovingProducts();" title="Productos sin rotación (≤50 unds/mes). Excluye crónicos." class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>📉</span><span>Sin Salida Real</span></span>
-              </button>
-              <button type="button" id="sys-tab-cronicos-inv" onclick="closeAllSysDropdowns(); filterChronicMonthlyProducts();" title="Medicamentos continuos con salida mensual." class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>🔁</span><span>Uso Crónico Mensual</span></span>
-              </button>
-              <button type="button" id="sys-nav-restock-btn" onclick="closeAllSysDropdowns(); openPosRestockModal();" title="Órdenes de compra sugeridas por IA" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>🚚</span><span>Pedido a Droguerías (IA)</span></span><span id="pos-restock-badge" class="px-1.5 py-0.2 bg-rose-500 text-white font-black rounded-full text-[10px]">0</span>
-              </button>
-              <button type="button" id="sys-nav-suppliers-btn" onclick="closeAllSysDropdowns(); openSuppliersPurchasesModal();" title="Catálogo de distribuidoras y facturas de compra por lote" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>🏭</span><span>Proveedores y Compras</span></span>
-              </button>
-              <button type="button" id="sys-nav-mermas-btn" onclick="closeAllSysDropdowns(); openLotWriteOffModal();" title="Dar de baja lotes vencidos, dañados o mermas" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-rose-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>🗑️</span><span>Mermas y Bajas de Lotes</span></span>
-              </button>
-              <button type="button" id="sys-nav-labels-btn" onclick="closeAllSysDropdowns(); openBarcodeLabelsModal();" title="Generar e imprimir etiquetas de precio y código de barras" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-teal-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>🏷️</span><span>Etiquetas y Códigos de Barras</span></span>
+              <button type="button" id="sys-tab-inventario" onclick="closeAllSysDropdowns(); openFullInventorySection('manage');" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
+                <span class="flex items-center gap-1.5"><span>📦</span><span>Catálogo del Inventario</span></span><span id="badge-sys-low-stock" class="hidden px-1.5 py-0.2 bg-rose-500 text-white font-extrabold rounded-full text-[10px]">0</span>
               </button>
               <button type="button" id="sys-nav-audit-btn" onclick="closeAllSysDropdowns(); openAuditLogsModal();" title="Historial de correcciones de inventario" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>📋</span><span>Auditoría de Inventario</span></span>
+                <span class="flex items-center gap-1.5"><span>📋</span><span>Auditoría del Inventario</span></span>
+              </button>
+              <button type="button" id="sys-nav-restock-btn" onclick="closeAllSysDropdowns(); openPosRestockModal();" title="Órdenes de compra y reposición" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-sky-300 cursor-pointer">
+                <span class="flex items-center gap-1.5"><span>🚚</span><span>Pedidos a Droguería</span></span><span id="pos-restock-badge" class="px-1.5 py-0.2 bg-rose-500 text-white font-black rounded-full text-[10px]">0</span>
               </button>
             </div>
           </div>
@@ -550,9 +514,6 @@
               <span class="text-[10px] font-black uppercase tracking-wider text-indigo-400 px-2 block mb-1">🩺 Recetas y Control</span>
               <button type="button" id="sys-tab-recetas" onclick="closeAllSysDropdowns(); switchSysTab('recetas');" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-indigo-300 cursor-pointer">
                 <span class="flex items-center gap-1.5"><span>📄</span><span>Recetas Médicas</span></span><span id="badge-sys-pending-rx" class="hidden px-1.5 py-0.2 bg-sky-400 text-slate-950 font-extrabold rounded-full text-[10px]">0</span>
-              </button>
-              <button type="button" id="sys-nav-ocr-btn" onclick="closeAllSysDropdowns(); openPosRecetaOcrModal();" title="Transcribir receta con visión IA y alergias" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-indigo-300 cursor-pointer">
-                <span class="flex items-center gap-1.5"><span>📸</span><span>Escanear Receta (OCR IA)</span></span>
               </button>
               <button type="button" id="sys-nav-psicotropicos-btn" onclick="closeAllSysDropdowns(); openPosPsicotropicosModal();" title="Libro oficial de control (Regente / Admin)" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 hover:text-indigo-300 cursor-pointer">
                 <span class="flex items-center gap-1.5"><span>💊</span><span>Psicotrópicos (Ley 50-88)</span></span><span id="pos-psicotropicos-badge" class="px-1.5 py-0.2 bg-purple-300 text-purple-950 font-black rounded-full text-[10px]">Regente</span>
@@ -683,7 +644,7 @@
               <span>🛒 Venta y Caja</span><span>▾</span>
             </summary>
             <div class="px-1.5 pb-1.5 space-y-1">
-              <button id="mob-nav-caja-btn" onclick="toggleMobileNavDrawer(); openPosCajaModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>💰 Caja: Cortes X / Z</span></button>
+              <button id="mob-nav-caja-btn" onclick="toggleMobileNavDrawer(); openPosCajaModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>💰 Cierre de Caja (Cortes X / Z)</span></button>
               <button id="mob-tab-deudores" onclick="toggleMobileNavDrawer(); switchSysTab('deudores');" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>📒 Deudores (Cobros)</span><span id="badge-mobile-debtors" class="hidden px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[10px]">0</span></button>
               <button id="mob-tab-kits" onclick="toggleMobileNavDrawer(); switchSysTab('kits');" class="hidden"><span>⚡ Kits y Ofertas</span></button>
               <button id="mob-nav-printer-btn" onclick="toggleMobileNavDrawer(); openPosThermalPrinterModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>🖨️ Ticketera / Gaveta</span></button>
@@ -694,12 +655,9 @@
               <span>📦 Inventario</span><span>▾</span>
             </summary>
             <div class="px-1.5 pb-1.5 space-y-1">
-              <button id="mob-tab-inventario" onclick="toggleMobileNavDrawer(); switchSysTab('inventario');" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>📦 Catálogo Inventario</span><span id="badge-mobile-low-stock" class="hidden px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px]">0</span></button>
-              <button id="mob-tab-vencimientos" onclick="toggleMobileNavDrawer(); switchSysTab('vencimientos');" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>⏳ Vencimientos (≤7m)</span><span id="badge-mobile-expiry" class="hidden px-2 py-0.5 rounded-full bg-orange-500 text-white text-[10px]">0</span></button>
-              <button id="mob-tab-sinsalida" onclick="toggleMobileNavDrawer(); filterSlowMovingProducts();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>📉 Sin Salida Real</span></button>
-              <button id="mob-tab-cronicos-inv" onclick="toggleMobileNavDrawer(); filterChronicMonthlyProducts();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>🔁 Uso Crónico Mensual</span></button>
-              <button id="mob-nav-restock-btn" onclick="toggleMobileNavDrawer(); openPosRestockModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>🚚 Pedido a Droguerías (IA)</span></button>
-              <button id="mob-nav-audit-btn" onclick="toggleMobileNavDrawer(); openAuditLogsModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>📋 Auditoría de Inventario</span></button>
+              <button id="mob-tab-inventario" onclick="toggleMobileNavDrawer(); openFullInventorySection('manage');" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>📦 Catálogo del Inventario</span><span id="badge-mobile-low-stock" class="hidden px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px]">0</span></button>
+              <button id="mob-nav-audit-btn" onclick="toggleMobileNavDrawer(); openAuditLogsModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>📋 Auditoría del Inventario</span></button>
+              <button id="mob-nav-restock-btn" onclick="toggleMobileNavDrawer(); openPosRestockModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>🚚 Pedidos a Droguería</span></button>
             </div>
           </details>
           <details id="mob-grp-clinico" class="rounded-xl bg-slate-800/40 border border-slate-800">
@@ -708,7 +666,6 @@
             </summary>
             <div class="px-1.5 pb-1.5 space-y-1">
               <button id="mob-tab-recetas" onclick="toggleMobileNavDrawer(); switchSysTab('recetas');" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>📄 Recetas Médicas</span><span id="badge-mobile-pending-rx" class="hidden px-2 py-0.5 rounded-full bg-sky-400 text-slate-950 text-[10px]">0</span></button>
-              <button id="mob-nav-ocr-btn" onclick="toggleMobileNavDrawer(); openPosRecetaOcrModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>📸 Escanear Receta (OCR IA)</span></button>
               <button id="mob-nav-psicotropicos-btn" onclick="toggleMobileNavDrawer(); openPosPsicotropicosModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>💊 Psicotrópicos (Ley 50-88)</span></button>
               <button id="mob-nav-pharmacare-btn" onclick="toggleMobileNavDrawer(); openPharmaCareModal();" class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 flex items-center justify-between text-slate-200"><span>❤️ Atención Farmacéutica</span></button>
             </div>
@@ -1077,11 +1034,6 @@
             <span><kbd class="px-1 py-0.2 rounded bg-slate-100 border border-slate-300 font-mono text-slate-700">Esc</kbd> Limpiar</span>
           </div>
 
-          <!-- PANEL AUTOMÁTICO DE SUGERENCIAS IA POR PRINCIPIO ACTIVO EN EL MOSTRADOR POS -->
-          <div id="pos-inline-ai-suggestion-box" class="hidden p-3.5 rounded-2xl bg-gradient-to-r from-indigo-50 via-purple-50 to-teal-50 border-2 border-indigo-300 shadow-sm space-y-2.5">
-            <!-- Renderizado dinámicamente por sistema_farmacia.js cuando el vendedor busca un medicamento o principio activo -->
-          </div>
-
           <div id="tabla-lotes-vencimiento" class="border border-slate-200 rounded-xl overflow-y-auto min-h-[340px] max-h-[58vh]">
             <table class="w-full text-left border-collapse">
               <thead>
@@ -1096,33 +1048,6 @@
               </thead>
               <tbody id="pos-cart-tbody" class="divide-y divide-slate-200 text-sm font-medium"></tbody>
             </table>
-          </div>
-
-          
-          <!-- SUGERENCIA CLÍNICA DE VENTA CRUZADA FARMAIA -->
-          <div id="pos-cross-selling-container" class="hidden p-3.5 rounded-2xl border-2 border-indigo-200 bg-gradient-to-r from-indigo-50 via-purple-50 to-blue-50 space-y-2 shadow-sm transition-all duration-300">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-lg shadow-sm font-bold">
-                  🤖
-                </div>
-                <div>
-                  <div class="flex items-center gap-1.5">
-                    <span class="text-xs font-black text-indigo-950 uppercase tracking-wide">Sugerencia Clínica</span>
-                    <span id="pos-cross-selling-trigger-pill" class="px-2 py-0.2 rounded-full text-[9px] font-black bg-indigo-600 text-white tracking-wider">VENTA CRUZADA CLÍNICA</span>
-                  </div>
-                  <p id="pos-cross-selling-dialogue" class="text-[11px] font-semibold text-indigo-900 mt-0.5 leading-tight">
-                    Recuerda ofrecer protector gástrico o probióticos para la flora intestinal.
-                  </p>
-                </div>
-              </div>
-              <span id="pos-cross-selling-tag-badge" class="text-[10px] font-extrabold px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 border border-indigo-200">
-                Clínico
-              </span>
-            </div>
-            <div id="pos-cross-selling-cards" class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-              <!-- Cards rendered dynamically -->
-            </div>
           </div>
 
           <!-- Fidelización, Paciente Frecuente y Bonificación con Decisión Opcional -->
@@ -1182,27 +1107,6 @@
                 </div>
               </div>
             </div>
-          </div>
-
-          <!-- PANELES PLEGABLES SECUNDARIOS (OCULTOS POR DEFECTO PARA PRIORIZAR VENTA RÁPIDA) -->
-          <div id="pos-kits-collapsible-body" class="hidden">
-          <!-- BARRA DE ACCESO RÁPIDO A KITS ALIVIO EN 1 CLIC (DESPACHO POS) -->
-          <div class="p-3.5 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-teal-500/15 rounded-2xl border border-amber-400/50 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-            <div class="flex items-center gap-2.5">
-              <span class="w-8 h-8 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center text-sm shadow">⚡</span>
-              <div>
-                <div class="flex items-center gap-2">
-                  <h4 class="text-xs font-black text-slate-900 uppercase tracking-wide">Kits Médicos IA Multi-Dosis (>1 Dosis • Con Medicamentos Existentes)</h4>
-                  <button type="button" onclick="triggerRegenerateAiMedicalKits()" class="px-2.5 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[10px] transition cursor-pointer shadow-2xs">🤖 Auto-Generar Kits IA</button>
-                  <button type="button" onclick="openKitBuilderModal()" class="px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 font-extrabold text-[10px] transition cursor-pointer">+ Armar Kit Manual</button>
-                </div>
-                <p class="text-[11px] text-slate-600 font-medium">Precio calculado por unidad de lo solicitado • La oferta queda a decisión del vendedor.</p>
-              </div>
-            </div>
-            <div id="pos-quick-kits-container" class="flex flex-wrap items-center gap-1.5">
-              <!-- Botones dinámicos de kits cargados por sistema_farmacia.js -->
-            </div>
-          </div>
           </div>
 
           <div id="pos-renovaciones-collapsible-body" class="hidden">
@@ -1596,21 +1500,15 @@
             <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-900">CATÁLOGO TOTAL E IMPRESIÓN</span>
           </div>
           <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Inventario General Completo</h1>
-          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Todo el inventario de medicamentos y mercancías (desodorantes, limas, higiene) con control por unidad mínima y reportes imprimibles</p>
+          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Todo el inventario de medicamentos y mercancías con control por unidad mínima y reportes imprimibles</p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" onclick="printInventoryList('TODOS')" class="px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer transition">
-            <span>🖨️</span> <span>Imprimir Todo el Inventario</span>
-          </button>
-          <button type="button" onclick="printInventoryList('FILTRADO')" class="px-3.5 py-2.5 rounded-2xl bg-white hover:bg-slate-50 text-slate-800 border-2 border-slate-300 font-extrabold text-xs shadow-xs flex items-center gap-1.5 cursor-pointer transition">
-            <span>🖨️</span> <span>Imprimir Filtro Actual</span>
+          <button type="button" onclick="printInventoryList('FILTRADO')" class="px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer transition" title="Imprime exactamente la categoría o filtro seleccionado abajo">
+            <span>🖨️</span> <span>Imprimir Categoría Seleccionada</span>
           </button>
           <button type="button" onclick="printPhysicalCountSheet()" class="px-3.5 py-2.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border-2 border-indigo-200 font-extrabold text-xs shadow-xs flex items-center gap-1.5 cursor-pointer transition">
             <span>📝</span> <span>Hoja de Conteo Físico</span>
-          </button>
-          <button type="button" onclick="printLowStockReport()" class="px-3.5 py-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-900 border-2 border-amber-300 font-extrabold text-xs shadow-xs flex items-center gap-1.5 cursor-pointer transition">
-            <span>⚠️</span> <span>Imprimir Stock Bajo</span>
           </button>
           <button type="button" onclick="openQuickReplenishModal()" class="px-3.5 py-2.5 rounded-2xl bg-teal-50 hover:bg-teal-100 text-teal-900 border-2 border-teal-300 font-extrabold text-xs shadow-xs flex items-center gap-1.5 cursor-pointer transition">
             <span>📦</span> <span>Entrada de Compra</span>
@@ -1618,62 +1516,10 @@
           <button type="button" onclick="openNewProductModal()" class="px-4 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow flex items-center gap-1.5 cursor-pointer transition">
             <span>➕</span> <span>Nuevo Producto</span>
           </button>
-          <button type="button" onclick="openAuditLogsModal()" class="px-3 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition" title="Ver historial de correcciones de inventario">
-            <span>📋</span> <span>Auditoría</span>
-          </button>
         </div>
       </div>
 
-      <!-- 4 Tarjetas KPI de Resumen Total del Inventario -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Total Catálogo Registrado</span>
-            <p id="inv-kpi-total-items" class="text-2xl font-black text-slate-900 mt-0.5">0 productos</p>
-            <span id="inv-kpi-split-types" class="text-[11px] font-semibold text-teal-700">0 Medicamentos • 0 Mercancías</span>
-          </div>
-          <div class="w-11 h-11 rounded-2xl bg-slate-100 text-slate-800 flex items-center justify-center text-xl font-bold">📦</div>
-        </div>
-
-        <div class="bg-white p-4 rounded-3xl border border-teal-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span class="text-[10px] font-extrabold uppercase tracking-wider text-teal-700">Existencia Total (Unidades)</span>
-            <p id="inv-kpi-total-units" class="text-2xl font-black text-teal-800 mt-0.5">0 unid.</p>
-            <span id="inv-kpi-boxes-equiv" class="text-[11px] font-semibold text-slate-500">Conteo exacto por unidad mínima</span>
-          </div>
-          <div class="w-11 h-11 rounded-2xl bg-teal-50 text-teal-700 flex items-center justify-center text-xl font-bold">🔢</div>
-        </div>
-
-        <div class="bg-white p-4 rounded-3xl border border-emerald-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Valor Total del Inventario</span>
-            <p id="inv-kpi-total-value" class="text-2xl font-black text-emerald-700 mt-0.5">RD$ 0.00</p>
-            <span class="text-[11px] font-semibold text-slate-500">Valuado a precio unitario de venta</span>
-          </div>
-          <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-xl font-bold">💰</div>
-        </div>
-
-        <div class="bg-white p-4 rounded-3xl border border-amber-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">Estado Sanitario y Alertas</span>
-            <p id="inv-kpi-alerts-summary" class="text-lg font-black text-amber-700 mt-0.5">0 Stock Bajo • 0 Por Vencer</p>
-            <span id="inv-kpi-expired-summary" class="text-[11px] font-semibold text-rose-600">0 Vencidos bloqueados</span>
-          </div>
-          <div class="w-11 h-11 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center text-xl font-bold">🛡️</div>
-        </div>
-      </div>
-
-      <!-- Conmutador de Modo: Tabla de Gestión vs. Sábana Completa Imprimible -->
-      <div class="bg-slate-200/80 p-1.5 rounded-2xl inline-flex flex-wrap gap-1.5 border border-slate-300/80">
-        <button type="button" id="inv-subtab-btn-manage" onclick="switchInventorySubView('manage')" class="px-4 py-2 rounded-xl text-xs font-extrabold transition bg-slate-900 text-white shadow cursor-pointer flex items-center gap-2">
-          <span>🛠️</span> <span>Tabla Interactiva de Inventario (Buscar, Filtrar y Editar)</span>
-        </button>
-        <button type="button" id="inv-subtab-btn-sheet" onclick="switchInventorySubView('sheet')" class="px-4 py-2 rounded-xl text-xs font-bold transition text-slate-700 hover:text-slate-900 bg-white/60 hover:bg-white cursor-pointer flex items-center gap-2">
-          <span>📄</span> <span>Sábana Completa de Inventario (Vista Oficial Lista para Imprimir)</span>
-        </button>
-      </div>
-
-      <!-- SUB-VISTA 1: TABLA INTERACTIVA DE GESTIÓN -->
+      <!-- TABLA INTERACTIVA DE GESTIÓN -->
       <div id="inv-subview-manage" class="space-y-4">
         <!-- Buscador, Selector de Categoría y Ordenamiento -->
         <div class="bg-white p-4 rounded-3xl border border-slate-200 shadow-xs space-y-3">
@@ -1684,13 +1530,19 @@
                 id="inv-search-input"
                 type="text"
                 oninput="handleInventorySearch()"
-                placeholder="Buscar por nombre, desodorante, lima, principio activo, código, lote o anaquel..."
+                placeholder="Buscar por nombre, principio activo, código, lote o anaquel..."
                 class="w-full pl-11 pr-4 py-2.5 rounded-2xl border-2 border-slate-200 focus:border-teal-600 focus:outline-none text-xs sm:text-sm font-semibold bg-white"
               />
             </div>
             <div class="md:col-span-3">
               <select id="inv-category-filter" onchange="handleInventorySearch()" class="w-full px-3.5 py-2.5 rounded-2xl border-2 border-slate-200 focus:border-teal-600 focus:outline-none text-xs font-bold bg-slate-50 text-slate-800">
-                <option value="TODAS">📂 Todas las Categorías</option>
+                <option value="TODAS">📂 Todos (Medicamentos y Mercancías)</option>
+                <option value="__MEDICAMENTOS__">💊 Medicamentos</option>
+                <option value="__MERCANCIA__">🧴 Mercancías</option>
+                <option value="__POR_VENCER__">⏳ Por vencer</option>
+                <option value="__VENCIDOS__">🔴 Vencidos</option>
+                <option value="__STOCK_BAJO__">⚠️ Stock bajo</option>
+                <option value="__SIN_SALIDA__">📉 Sin salida</option>
               </select>
             </div>
             <div class="md:col-span-3">
@@ -1704,47 +1556,7 @@
               </select>
             </div>
           </div>
-
-          <!-- Píldoras de Filtro Rápido -->
-          <div class="flex items-center justify-between flex-wrap gap-2 pt-1">
-            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-              <button onclick="setInventoryFilterPill('TODOS')" id="inv-pill-TODOS" class="px-4 py-2 rounded-2xl text-xs font-extrabold transition bg-slate-900 text-white shadow cursor-pointer">
-                Todos (<span id="cnt-inv-todos">0</span>)
-              </button>
-              <button onclick="setInventoryFilterPill('MERCANCIA')" id="inv-pill-MERCANCIA" class="px-4 py-2 rounded-2xl text-xs font-bold transition bg-teal-50 text-teal-900 border border-teal-300 hover:bg-teal-100 cursor-pointer">
-                🧴 Mercancías & Limas (<span id="cnt-inv-mercancia">0</span>)
-              </button>
-              <button onclick="setInventoryFilterPill('MEDICAMENTOS')" id="inv-pill-MEDICAMENTOS" class="px-4 py-2 rounded-2xl text-xs font-bold transition bg-sky-50 text-sky-900 border border-sky-300 hover:bg-sky-100 cursor-pointer">
-                💊 Medicamentos (<span id="cnt-inv-medicamentos">0</span>)
-              </button>
-              <button onclick="setInventoryFilterPill('POR_VENCER')" id="inv-pill-POR_VENCER" class="px-4 py-2 rounded-2xl text-xs font-bold transition bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 cursor-pointer">
-                ⏳ Por vencer (<span id="cnt-inv-por-vencer">0</span>)
-              </button>
-              <button onclick="setInventoryFilterPill('VENCIDOS')" id="inv-pill-VENCIDOS" class="px-4 py-2 rounded-2xl text-xs font-bold transition bg-rose-50 text-rose-800 border border-rose-300 hover:bg-rose-100 cursor-pointer">
-                🔴 Vencidos (<span id="cnt-inv-vencidos">0</span>)
-              </button>
-              <button onclick="setInventoryFilterPill('STOCK_BAJO')" id="inv-pill-STOCK_BAJO" class="px-4 py-2 rounded-2xl text-xs font-bold transition bg-orange-50 text-orange-800 border border-orange-300 hover:bg-orange-100 cursor-pointer">
-                ⚠️ Stock bajo (<span id="cnt-inv-stock-bajo">0</span>)
-              </button>
-              <button
-                type="button"
-                onclick="setInventoryFilterPill('SIN_SALIDA')"
-                id="inv-pill-SIN_SALIDA"
-                class="px-4 py-2 rounded-2xl text-xs font-bold transition bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 cursor-pointer"
-                title="Baja rotación real: solo productos no crónicos con ≤50 unidades vendidas en 30 días."
-              >
-                📉 Sin Salida Real ≤50 (<span id="cnt-inv-sin-salida">0</span>)
-              </button>
-              <button
-                type="button"
-                onclick="setInventoryFilterPill('CRONICOS')"
-                id="inv-pill-CRONICOS"
-                class="px-4 py-2 rounded-2xl text-xs font-bold transition bg-purple-50 text-purple-900 border border-purple-300 hover:bg-purple-100 cursor-pointer"
-                title="Medicamentos de uso crónico continuo con salida mensual programada. Demanda asegurada."
-              >
-                🩺 Uso Crónico Mensual (<span id="cnt-inv-cronicos">0</span>)
-              </button>
-            </div>
+          <div class="flex items-center justify-end">
             <span id="inv-showing-counter" class="text-[11px] font-bold text-slate-500">Mostrando todo el inventario</span>
           </div>
         </div>
@@ -1769,43 +1581,6 @@
               <tfoot id="inventory-tfoot" class="bg-slate-900 text-white font-extrabold text-xs"></tfoot>
             </table>
           </div>
-        </div>
-      </div>
-
-      <!-- SUB-VISTA 2: SÁBANA COMPLETA DE INVENTARIO (VISTA OFICIAL IMPRIMIBLE EN PANTALLA) -->
-      <div id="inv-subview-sheet" class="hidden space-y-4">
-        <div class="bg-slate-900 text-white p-4 sm:p-5 rounded-3xl shadow-lg flex flex-wrap items-center justify-between gap-4">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-2xl bg-teal-500/20 text-teal-300 flex items-center justify-center text-xl font-bold">🖨️</div>
-            <div>
-              <h3 class="text-sm sm:text-base font-extrabold text-white">Vista Previa del Reporte Oficial de Inventario Completo</h3>
-              <p class="text-xs text-slate-300">Revise todo su inventario en formato de hoja oficial y presione "Imprimir Documento Ahora" para enviarlo a su impresora o guardarlo en PDF.</p>
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2.5">
-            <select id="inv-sheet-scope-select" onchange="renderPrintableInventorySheetPreview()" class="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs font-bold">
-              <option value="TODOS">📋 Mostrar: Todo el Inventario Completo</option>
-              <option value="MERCANCIA">🧴 Mostrar: Solo Mercancías, Desodorantes y Limas</option>
-              <option value="MEDICAMENTOS">💊 Mostrar: Solo Medicamentos Farmacéuticos</option>
-              <option value="STOCK_BAJO">⚠️ Mostrar: Solo Artículos con Stock Bajo</option>
-              <option value="POR_VENCER">⏳ Mostrar: Solo Lotes Próximos a Vencer</option>
-            </select>
-
-            <label class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-teal-300 cursor-pointer">
-              <input type="checkbox" id="inv-sheet-audit-cols" onchange="renderPrintableInventorySheetPreview()" />
-              <span>Incluir casillas de Conteo Físico Manual</span>
-            </label>
-
-            <button type="button" onclick="printCurrentSheetPreview()" class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-lg flex items-center gap-2 cursor-pointer transition">
-              <span>🖨️</span> <span>IMPRIMIR DOCUMENTO AHORA</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Hoja de Papel en Pantalla -->
-        <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-md border-2 border-slate-300 overflow-x-auto">
-          <div id="inv-printable-sheet-preview" class="min-w-[820px]"></div>
         </div>
       </div>
     </section>
@@ -2021,10 +1796,10 @@
           <button type="button" onclick="openPharmaCareModal()" class="px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow flex items-center gap-1.5 cursor-pointer">
             <span>🩺</span> <span>Toma de Presión / Glicemia</span>
           </button>
-                    <button type="button" onclick="triggerAllChronic5dWhatsAppAlerts()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer" title="Envía notificación por WhatsApp a pacientes crónicos con 5 días o menos de medicación restante">
-            <span>📲</span> <span>Disparar Alertas 5 Días (WhatsApp IA)</span>
+          <button type="button" onclick="openCustomChronicAlertModal()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer" title="Redacta y envía una alerta personalizada al paciente crónico que elijas">
+            <span>📨</span> <span>Enviar Alerta Personalizada</span>
           </button>
-<button type="button" onclick="openNewChronicPatientModal()" class="px-4 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer">
+          <button type="button" onclick="openNewChronicPatientModal()" class="px-4 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer">
             <span>➕</span> <span>Registrar Paciente Crónico</span>
           </button>
         </div>
@@ -2107,78 +1882,68 @@
 
 
     <!-- =====================================================================
-         NUEVA VISTA: PLANES DE PACIENTES FRECUENTES, BONIFICACIÓN Y DESCUENTOS
+         PLAN ÚNICO: FAMILIA DAVALSI — INSCRITOS DE LA APP Y PUNTOS ACUMULADOS
          ===================================================================== -->
-    <section id="view-planes" class="hidden space-y-6">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div class="flex items-center gap-2 mb-1">
-            <button type="button" onclick="goSysBack()" class="px-3 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">← Atrás</button>
-            <button type="button" onclick="switchSysTab('pos')" class="px-3 py-1 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-extrabold transition">🛒 Mostrador (POS)</button>
-          </div>
-          <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-            <span>🎁</span> <span>Planes de Pacientes Frecuentes & Bonificaciones</span>
-          </h1>
-          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Configuración de fidelización con <strong>descuento y bonificación opcional</strong>. En el mostrador de ventas, el cajero decide si aplica la bonificación con 1 solo clic.
+    <section id="view-planes" class="hidden space-y-5">
+      <div class="bg-gradient-to-r from-slate-900 via-teal-950 to-emerald-950 text-white rounded-3xl p-5 sm:p-6 shadow-sm border border-teal-800/60 flex flex-wrap items-center justify-between gap-4">
+        <div class="space-y-1">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+            🎁 Plan Único de Fidelización
+          </span>
+          <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">FAMILIA DAVALSI</h1>
+          <p class="text-xs sm:text-sm text-teal-100/90 max-w-2xl">
+            Todo paciente que se registra en nuestra App queda inscrito automáticamente en <strong>Familia Davalsi</strong>. Acumula <strong>1 punto por cada RD$ 100</strong> comprados (1 pt = RD$ 1.00 canjeable en caja). Los puntos vencen el <strong>31 de diciembre a las 11:59 PM</strong>.
           </p>
         </div>
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="openNewPlanModal()" class="px-4 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer">
-            <span>➕</span> <span>Crear Nuevo Plan</span>
+        <div class="flex items-center gap-2.5">
+          <div class="px-4 py-2.5 rounded-2xl bg-white/10 border border-white/15 text-center">
+            <p class="text-[10px] font-bold uppercase text-teal-200">Total Inscritos</p>
+            <p id="familia-davalsi-total-members" class="text-2xl font-black text-white">0</p>
+          </div>
+          <div class="px-4 py-2.5 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-center">
+            <p class="text-[10px] font-bold uppercase text-emerald-200">Puntos Activos</p>
+            <p id="familia-davalsi-total-points" class="text-2xl font-black text-emerald-300">0 pts</p>
+          </div>
+          <button type="button" onclick="loadFrequentPlans()" class="px-3.5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-extrabold text-xs cursor-pointer transition">
+            🔄 Actualizar
           </button>
         </div>
       </div>
 
-      <!-- Tarjetas explicativas de cómo funciona la bonificación opcional -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div class="bg-gradient-to-br from-teal-50 to-emerald-50 border border-teal-200 p-4 rounded-3xl space-y-1.5">
-          <div class="flex items-center gap-2 text-teal-900 font-black text-sm">
-            <span>🎯</span> <span>1. Asignación al Paciente</span>
-          </div>
-          <p class="text-xs text-slate-600">
-            Cada cliente puede estar suscrito a un plan (ej. Adulto Mayor, Paciente Frecuente o Familia Davalsi).
-          </p>
-        </div>
-        <div class="bg-gradient-to-br from-sky-50 to-blue-50 border border-sky-200 p-4 rounded-3xl space-y-1.5">
-          <div class="flex items-center gap-2 text-sky-900 font-black text-sm">
-            <span>🛒</span> <span>2. Decisión en Mostrador (POS)</span>
-          </div>
-          <p class="text-xs text-slate-600">
-            Al escanear al cliente en POS, el sistema detecta su plan y ofrece una casilla de verificación opcional para autorizar la bonificación.
-          </p>
-        </div>
-        <div class="bg-gradient-to-br from-purple-50 to-indigo-50 border border-purple-200 p-4 rounded-3xl space-y-1.5">
-          <div class="flex items-center gap-2 text-purple-900 font-black text-sm">
-            <span>⭐</span> <span>3. Puntos y Descuento %</span>
-          </div>
-          <p class="text-xs text-slate-600">
-            Los clientes acumulan puntos por cada RD$ gastado y reciben el porcentaje de ahorro acordado en sus medicamentos.
-          </p>
-        </div>
-      </div>
-
-      <!-- Tabla / Lista de Planes Activos -->
+      <!-- Tabla de Inscritos en Familia Davalsi -->
       <div class="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-extrabold text-slate-900">Planes de Lealtad Configurados en Sucursal</h2>
-          <span class="text-xs text-slate-400 font-bold" id="plans-count-badge">3 Planes</span>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">Pacientes Inscritos en Familia Davalsi</h2>
+            <p class="text-xs text-slate-500">Registro completo de datos del paciente, puntos acumulados y fecha de vencimiento</p>
+          </div>
+          <div class="relative w-full sm:w-80">
+            <span class="absolute left-3 top-2.5 text-slate-400 text-xs">🔍</span>
+            <input
+              id="familia-davalsi-search"
+              type="text"
+              oninput="renderFamiliaDavalsiMembersTable(this.value)"
+              placeholder="Buscar por nombre, cédula, teléfono o correo..."
+              class="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:border-teal-600"
+            />
+          </div>
         </div>
         <div class="overflow-x-auto rounded-2xl border border-slate-200">
           <table class="w-full text-left text-xs">
             <thead class="bg-slate-50 border-b border-slate-200 text-[11px] font-black uppercase text-slate-600">
               <tr>
-                <th class="py-3 px-3">Nombre del Plan</th>
-                <th class="py-3 px-3">Bonificación / Descuento</th>
-                <th class="py-3 px-3">Puntos Fidelidad</th>
-                <th class="py-3 px-3">Descripción</th>
-                <th class="py-3 px-3 text-center">Estado</th>
-                <th class="py-3 px-3 text-right">Acciones</th>
+                <th class="py-3 px-3">Paciente</th>
+                <th class="py-3 px-3">Teléfono / Correo</th>
+                <th class="py-3 px-3">Cédula</th>
+                <th class="py-3 px-3">Plan / Origen</th>
+                <th class="py-3 px-3 text-center">Puntos Acumulados</th>
+                <th class="py-3 px-3 text-center">Valor (RD$)</th>
+                <th class="py-3 px-3 text-center">Vencimiento Puntos</th>
               </tr>
             </thead>
             <tbody id="plans-table-tbody" class="divide-y divide-slate-100">
               <tr>
-                <td colspan="6" class="py-8 text-center text-slate-400">Cargando planes...</td>
+                <td colspan="7" class="py-8 text-center text-slate-400">Cargando inscritos de Familia Davalsi...</td>
               </tr>
             </tbody>
           </table>
@@ -2186,101 +1951,105 @@
       </div>
     </section>
 
-
-    <section id="view-reportes" class="hidden space-y-6">
-      <!-- Encabezado de la Ventana de Reportes con Botones de Retorno -->
-      <div class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div class="flex items-center gap-2 mb-1.5">
-            <button type="button" onclick="goSysBack()" class="px-3 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
-              ← Atrás
-            </button>
-            <button type="button" onclick="switchSysTab('pos')" class="px-3 py-1 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-extrabold transition">
-              🛒 Volver al Mostrador (POS)
-            </button>
-            <span class="text-xs text-slate-400 font-medium hidden sm:inline">|</span>
-            <span class="text-xs font-bold text-slate-600 hidden sm:inline">Auditoría Financiera y Facturación</span>
+    <!-- MODAL: ENVIAR ALERTA PERSONALIZADA A PACIENTE CRÓNICO -->
+    <div id="modal-custom-chronic-alert" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-4">
+      <div class="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+        <div class="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between">
+          <div>
+            <h3 class="text-base sm:text-lg font-extrabold flex items-center gap-2">
+              <span>📨</span> <span>Alerta Personalizada — Paciente Crónico</span>
+            </h3>
+            <p class="text-[11px] text-teal-300">Elige el paciente, ajusta la fecha de compra y redacta el mensaje a enviar.</p>
           </div>
-          <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Reportes de Ventas</h1>
-          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Venta diaria (cuadre de caja), consolidado mensual con tabla interactiva e impresión formal</p>
+          <button type="button" onclick="closeCustomChronicAlertModal()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer">✕</button>
         </div>
-
-        
-        <div class="flex items-center gap-2 flex-wrap">
-          <!-- Botón PDF Vencimientos 7 Meses -->
-          <a href="/api/reportes/pdf/vencimientos-7-meses?farmacia_id=1" target="_blank" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white text-xs font-black flex items-center gap-1.5 shadow-xs transition">
-            <span>📄</span> <span>PDF Vencimientos (≤ 7 Meses)</span>
-          </a>
-          <!-- Selector y Botón PDF Bajo Stock -->
-          <div class="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-300 gap-1 text-xs">
-            <span class="font-extrabold text-[10px] uppercase text-slate-600 pl-1">Bajo Stock:</span>
-            <select id="sel-pdf-modalidad-stock" class="px-2 py-1 rounded-lg bg-white font-bold text-xs border border-slate-200">
-              <option value="auditor">Modalidad Auditor</option>
-              <option value="ciego">Modalidad Conteo Ciego [ ___ ]</option>
+        <form onsubmit="submitCustomChronicAlert(event)" class="p-4 sm:p-5 space-y-3.5 text-xs overflow-y-auto">
+          <div>
+            <label class="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">1. Seleccionar Paciente Destinatario *</label>
+            <select id="custom-alert-patient-select" onchange="onCustomAlertPatientSelected(this.value)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-800 bg-slate-50 focus:border-teal-600 focus:outline-none">
+              <option value="">-- Seleccionar paciente crónico --</option>
             </select>
-            <button type="button" onclick="descargarPdfBajoStock()" class="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-black transition cursor-pointer">
-              📥 Descargar PDF
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Teléfono WhatsApp *</label>
+              <input id="custom-alert-phone" type="tel" required placeholder="8095551234" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold focus:border-teal-600 focus:outline-none" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Fecha Sugerida de Compra</label>
+              <input id="custom-alert-date" type="date" onchange="updateCustomAlertMessageDate()" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold focus:border-teal-600 focus:outline-none" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Mensaje Personalizado *</label>
+            <textarea id="custom-alert-message" rows="4" required placeholder="Escribe el recordatorio personalizado para el paciente..." class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-medium focus:border-teal-600 focus:outline-none"></textarea>
+          </div>
+          <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onclick="closeCustomChronicAlertModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Cancelar</button>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold shadow cursor-pointer flex items-center gap-1.5">
+              <span>💬</span> <span>Enviar Alerta por WhatsApp</span>
             </button>
           </div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <button type="button" onclick="exportActiveSalesReportCsv()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-2 shadow-xs transition cursor-pointer" title="Descargar reporte de ventas en formato compatible con Excel">
-              <span>📊</span> <span>Exportar a Excel / CSV</span>
-            </button>
-            <button type="button" onclick="printActiveSalesReport()" class="px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-2 shadow-xs transition cursor-pointer">
-              <span>🖨️</span> <span>Imprimir Reporte Activo</span>
-            </button>
-          </div>
+        </form>
+      </div>
+    </div>
+
+
+    <section id="view-reportes" class="hidden space-y-5">
+      <!-- Encabezado Limpio de Reportes y Gestión -->
+      <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Reportes y Gestión</h1>
+          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Cuadre diario, consolidado mensual, gráficos comparativos, rentabilidad y cierre de caja</p>
         </div>
 
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" onclick="exportActiveSalesReportCsv()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-2 shadow-xs transition cursor-pointer" title="Descargar reporte de ventas en formato compatible con Excel">
+            <span>📊</span> <span>Exportar Excel / CSV</span>
+          </button>
+          <button type="button" onclick="printActiveSalesReport()" class="px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-2 shadow-xs transition cursor-pointer">
+            <span>🖨️</span> <span>Imprimir Reporte</span>
+          </button>
+        </div>
       </div>
 
-      <!-- Sub-Pestañas de Reportes: Venta Diaria | Venta Mensual | Dashboard & Gráficos -->
+      <!-- 4 Sub-Pestañas Claras sin Duplicidad -->
       <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs">
         <div class="inline-flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl max-w-full overflow-x-auto no-scrollbar">
-          <button type="button" id="rep-subtab-btn-diario" onclick="switchReportSubTab('diario')" class="px-4 py-2 rounded-lg text-xs font-extrabold transition bg-teal-600 text-white shadow-xs flex items-center gap-1.5">
-            <span>📅</span> <span>Venta Diaria & Cuadre</span>
+          <button type="button" id="rep-subtab-btn-diario" onclick="switchReportSubTab('diario')" class="px-4 py-2 rounded-lg text-xs font-extrabold transition bg-teal-600 text-white shadow-xs flex items-center gap-1.5 cursor-pointer">
+            <span>📅</span> <span>Venta Diaria</span>
           </button>
-          <button type="button" id="rep-subtab-btn-mensual" onclick="switchReportSubTab('mensual')" class="px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
-            <span>📆</span> <span>Venta Mensual Consolidada</span>
+          <button type="button" id="rep-subtab-btn-mensual" onclick="switchReportSubTab('mensual')" class="px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer">
+            <span>📆</span> <span>Venta Mensual</span>
           </button>
-          <button type="button" id="rep-subtab-btn-graficos" onclick="switchReportSubTab('graficos')" class="px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
-            <span>📊</span> <span>Dashboard & Gráficos</span>
-          </button>
-          <button type="button" id="rep-subtab-btn-comparativa" onclick="switchReportSubTab('comparativa')" class="px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
-            <span>📈</span> <span>Comparativas (Diaria, Semanal, Mensual)</span>
+          <button type="button" id="rep-subtab-btn-graficos" onclick="switchReportSubTab('graficos')" class="px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer">
+            <span>📈</span> <span>Gráficos y Comparativas</span>
           </button>
           <button type="button" id="rep-subtab-btn-finanzas" onclick="switchReportSubTab('finanzas')" class="px-4 py-2 rounded-lg text-xs font-bold transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer">
-            <span>💰</span> <span>Dashboard Financiero & Conciliación IA</span>
+            <span>💰</span> <span>Finanzas y Cierre de Caja</span>
           </button>
         </div>
 
         <div class="text-xs text-slate-600 font-bold px-2 flex items-center gap-1.5">
           <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span id="rep-subtab-indicator">Visualizando: Venta Diaria de Hoy</span>
+          <span id="rep-subtab-indicator">Visualizando: Venta Diaria</span>
         </div>
       </div>
 
       <!-- ========================================================= -->
-      <!-- SUB-VENTANA 1: VENTA DIARIA & CUADRE DE CAJA (INTERACTIVO) -->
+      <!-- SUB-VENTANA 1: VENTA DIARIA & CUADRE DE CAJA              -->
       <!-- ========================================================= -->
-      <div id="rep-subpanel-diario" class="space-y-5">
-        <!-- Barra de Filtros e Interacción Diaria -->
+      <div id="rep-subpanel-diario" class="space-y-4">
         <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-xs font-extrabold uppercase text-slate-600">Fecha del Reporte:</span>
+              <span class="text-xs font-extrabold uppercase text-slate-600">Fecha:</span>
               <input type="date" id="rep-daily-picker" onchange="onDailyReportDateChange(this.value)" class="px-3 py-1.5 rounded-xl border border-slate-300 font-bold text-xs text-slate-800 focus:outline-none focus:border-teal-600 shadow-2xs cursor-pointer" />
-              <button type="button" onclick="setDailyReportQuick('today')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+              <button type="button" onclick="setDailyReportQuick('today')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer">
                 📅 Hoy
               </button>
-              <button type="button" onclick="setDailyReportQuick('yesterday')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+              <button type="button" onclick="setDailyReportQuick('yesterday')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer">
                 ⏪ Ayer
-              </button>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <button type="button" onclick="printDailySalesReport()" class="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs flex items-center gap-2 shadow-xs transition cursor-pointer">
-                <span>🖨️</span> <span>Imprimir Cuadre del Día</span>
               </button>
             </div>
           </div>
@@ -2414,17 +2183,13 @@
 
             <div class="flex items-center gap-2 flex-wrap">
               <div class="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-                <button type="button" id="rep-monthly-btn-view-days" onclick="toggleMonthlyViewMode('days')" class="px-3 py-1 rounded-lg text-xs font-extrabold bg-white text-slate-900 shadow-xs transition">
+                <button type="button" id="rep-monthly-btn-view-days" onclick="toggleMonthlyViewMode('days')" class="px-3 py-1 rounded-lg text-xs font-extrabold bg-white text-slate-900 shadow-xs transition cursor-pointer">
                   📊 Consolidado por Día
                 </button>
-                <button type="button" id="rep-monthly-btn-view-all" onclick="toggleMonthlyViewMode('all')" class="px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition">
+                <button type="button" id="rep-monthly-btn-view-all" onclick="toggleMonthlyViewMode('all')" class="px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">
                   📑 Todas las Ventas
                 </button>
               </div>
-
-              <button type="button" onclick="printMonthlySalesReport()" class="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold text-xs flex items-center gap-2 shadow-xs transition cursor-pointer">
-                <span>🖨️</span> <span>Imprimir Reporte Mensual</span>
-              </button>
             </div>
           </div>
         </div>
@@ -2546,66 +2311,152 @@
       </div>
 
       <!-- ===================================================== -->
-      <!-- SUB-VENTANA 3: DASHBOARD GENERAL & GRÁFICOS VISUALES -->
+      <!-- SUB-VENTANA 3: GRÁFICOS Y COMPARATIVAS (UNIFICADA)    -->
       <!-- ===================================================== -->
-      <div id="rep-subpanel-graficos" class="hidden space-y-6">
-        <!-- 4 Tarjetas KPI Globales -->
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <!-- Venta de Hoy -->
-          <div class="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs flex flex-col justify-between">
-            <div class="flex items-start justify-between gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">VENTA DE<br/>HOY</span>
-              <div class="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-extrabold text-lg">$</div>
+      <div id="rep-subpanel-graficos" class="hidden space-y-5">
+        <!-- 3 Tarjetas Comparativas (Hoy vs Ayer | Semana | Mes) -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-2.5">
+            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div>
+                <h3 class="text-sm font-extrabold text-slate-900">📅 Comparativa Diaria</h3>
+                <p class="text-[10px] text-slate-400">Hoy vs. Ayer</p>
+              </div>
+              <span id="rep-comp-badge-daily" class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">▲ +0.0%</span>
             </div>
-            <div class="mt-3">
-              <p id="rep-kpi-today" class="text-2xl sm:text-3xl font-extrabold text-slate-900">RD$ 0.00</p>
-              <p id="rep-kpi-today-cnt" class="text-xs text-slate-400 mt-1">0 transacciones</p>
-            </div>
-          </div>
-
-          <!-- Venta del Mes -->
-          <div class="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs flex flex-col justify-between">
-            <div class="flex items-start justify-between gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">VENTA DEL<br/>MES</span>
-              <div class="w-10 h-10 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center font-extrabold text-lg">📈</div>
-            </div>
-            <div class="mt-3">
-              <p id="rep-kpi-month" class="text-2xl sm:text-3xl font-extrabold text-slate-900">RD$ 0.00</p>
-              <p id="rep-kpi-month-cnt" class="text-xs text-slate-400 mt-1">0 transacciones</p>
-            </div>
-          </div>
-
-          <!-- Total del Periodo -->
-          <div class="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs flex flex-col justify-between">
-            <div class="flex items-start justify-between gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">TOTAL DEL<br/>PERIODO</span>
-              <div class="w-10 h-10 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center font-extrabold text-lg">🛍️</div>
-            </div>
-            <div class="mt-3">
-              <p id="rep-kpi-period-total" class="text-2xl sm:text-3xl font-extrabold text-slate-900">RD$ 0.00</p>
-              <p id="rep-kpi-period-cnt" class="text-xs text-slate-400 mt-1">0 transacciones</p>
+            <div class="space-y-1.5 text-xs">
+              <div class="flex items-center justify-between p-2 rounded-xl bg-teal-50/70">
+                <div><span class="font-bold text-teal-950 block">Venta Hoy:</span><span id="rep-comp-daily-today-cnt" class="text-[10px] text-teal-700">0 facturas</span></div>
+                <span id="rep-comp-daily-today" class="text-base font-black text-teal-900">RD$ 0.00</span>
+              </div>
+              <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50">
+                <div><span class="font-semibold text-slate-600 block">Venta Ayer:</span><span id="rep-comp-daily-yesterday-cnt" class="text-[10px] text-slate-500">0 facturas</span></div>
+                <span id="rep-comp-daily-yesterday" class="text-sm font-bold text-slate-800">RD$ 0.00</span>
+              </div>
+              <div class="flex items-center justify-between pt-1.5 border-t border-slate-100">
+                <span class="font-extrabold text-slate-700">Diferencia:</span>
+                <span id="rep-comp-daily-diff" class="text-sm font-black text-emerald-600">+RD$ 0.00</span>
+              </div>
             </div>
           </div>
 
-          <!-- Ticket Promedio -->
-          <div class="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs flex flex-col justify-between">
-            <div class="flex items-start justify-between gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">TICKET<br/>PROMEDIO</span>
-              <div class="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-extrabold text-lg">📅</div>
+          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-2.5">
+            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div>
+                <h3 class="text-sm font-extrabold text-slate-900">📆 Comparativa Semanal</h3>
+                <p class="text-[10px] text-slate-400">Esta Semana vs. Anterior</p>
+              </div>
+              <span id="rep-comp-badge-weekly" class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">▲ +0.0%</span>
             </div>
-            <div class="mt-3">
-              <p id="rep-kpi-avg-ticket" class="text-2xl sm:text-3xl font-extrabold text-slate-900">RD$ 0.00</p>
-              <p class="text-xs text-slate-400 mt-1">Por transacción</p>
+            <div class="space-y-1.5 text-xs">
+              <div class="flex items-center justify-between p-2 rounded-xl bg-indigo-50/70">
+                <div><span class="font-bold text-indigo-950 block">Esta Semana:</span><span id="rep-comp-weekly-cur-range" class="text-[10px] text-indigo-600 block">--</span></div>
+                <span id="rep-comp-weekly-current" class="text-base font-black text-indigo-950">RD$ 0.00</span>
+              </div>
+              <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50">
+                <div><span class="font-semibold text-slate-600 block">Semana Anterior:</span><span id="rep-comp-weekly-prev-range" class="text-[10px] text-slate-400 block">--</span></div>
+                <span id="rep-comp-weekly-previous" class="text-sm font-bold text-slate-800">RD$ 0.00</span>
+              </div>
+              <div class="flex items-center justify-between pt-1.5 border-t border-slate-100">
+                <span class="font-extrabold text-slate-700">Diferencia:</span>
+                <span id="rep-comp-weekly-diff" class="text-sm font-black text-emerald-600">+RD$ 0.00</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-2.5">
+            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div>
+                <h3 class="text-sm font-extrabold text-slate-900">📊 Comparativa Mensual</h3>
+                <p class="text-[10px] text-slate-400">Este Mes vs. Mes Anterior</p>
+              </div>
+              <span id="rep-comp-badge-monthly" class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">▲ +0.0%</span>
+            </div>
+            <div class="space-y-1.5 text-xs">
+              <div class="flex items-center justify-between p-2 rounded-xl bg-emerald-50/70">
+                <div><span class="font-bold text-emerald-950 block">Este Mes:</span><span id="rep-comp-monthly-cur-label" class="text-[10px] text-emerald-600 block">--</span></div>
+                <span id="rep-comp-monthly-current" class="text-base font-black text-emerald-950">RD$ 0.00</span>
+              </div>
+              <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50">
+                <div><span class="font-semibold text-slate-600 block">Mes Anterior:</span><span id="rep-comp-monthly-prev-label" class="text-[10px] text-slate-400 block">--</span></div>
+                <span id="rep-comp-monthly-previous" class="text-sm font-bold text-slate-800">RD$ 0.00</span>
+              </div>
+              <div class="flex items-center justify-between pt-1.5 border-t border-slate-100">
+                <span class="font-extrabold text-slate-700">Diferencia:</span>
+                <span id="rep-comp-monthly-diff" class="text-sm font-black text-emerald-600">+RD$ 0.00</span>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- PANEL: RENTABILIDAD REAL Y MARGEN DE GANANCIA -->
-        <div id="profitability-report-panel" class="bg-white rounded-3xl p-5 shadow-xs border-2 border-emerald-200 space-y-4">
+        <!-- Gráficos de Ventas Diarias y Mensuales -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div class="bg-white rounded-3xl p-5 shadow-xs border border-slate-200 space-y-3">
+            <div>
+              <span class="px-2 py-0.5 rounded bg-teal-100 text-teal-900 font-extrabold text-[10px]">GRÁFICO DIARIO</span>
+              <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Ventas Diarias (Últimos 7 Días — RD$)</h3>
+            </div>
+            <div class="h-64 relative">
+              <canvas id="chart-daily-sales"></canvas>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 shadow-xs border border-slate-200 space-y-3">
+            <div>
+              <span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 font-extrabold text-[10px]">GRÁFICO MENSUAL</span>
+              <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Ventas Mensuales (RD$)</h3>
+            </div>
+            <div class="h-64 relative">
+              <canvas id="chart-monthly-sales"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Gráfico Comparativo Semanal y Tendencia 6 Meses -->
+        <div class="bg-white rounded-3xl p-5 shadow-xs border border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="px-2 py-0.5 rounded bg-teal-100 text-teal-900 font-extrabold text-[10px]">COMPARATIVA SEMANAL</span>
+              <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Esta Semana vs. Semana Anterior (Lunes a Domingo)</h3>
+            </div>
+            <div class="flex items-center gap-4 text-xs font-bold">
+              <span class="flex items-center gap-1.5 text-teal-700"><span class="w-3 h-3 rounded bg-teal-500"></span> Esta Semana</span>
+              <span class="flex items-center gap-1.5 text-slate-500"><span class="w-3 h-3 rounded bg-slate-400"></span> Semana Anterior</span>
+            </div>
+          </div>
+          <div class="h-64 relative">
+            <canvas id="chart-comparative-weekly"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
+          <h3 class="text-base font-extrabold text-slate-900">Tendencia Mensual (Últimos 6 Meses)</h3>
+          <div class="overflow-x-auto border border-slate-200 rounded-2xl">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 text-[11px] font-bold uppercase text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th class="py-3 px-4">Mes</th>
+                  <th class="py-3 px-4 text-right">Total Facturado (RD$)</th>
+                  <th class="py-3 px-4 text-right">Diferencia vs Mes Previo</th>
+                  <th class="py-3 px-4 text-center">Variación %</th>
+                  <th class="py-3 px-4 text-center">Desempeño</th>
+                </tr>
+              </thead>
+              <tbody id="rep-comparative-monthly-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- SUB-VENTANA 4: FINANZAS REALES Y CIERRE DE CAJA           -->
+      <!-- ========================================================= -->
+      <div id="rep-subpanel-finanzas" class="hidden space-y-5">
+        <!-- Panel Único de Rentabilidad Real y Margen de Ganancia -->
+        <div id="profitability-report-panel" class="bg-white rounded-3xl p-5 shadow-xs border border-emerald-200 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-black text-[10px] uppercase">Finanzas Reales</span>
-              <h3 class="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">💹 Rentabilidad Real y Margen de Ganancia</h3>
+              <h3 class="text-base sm:text-lg font-extrabold text-slate-900">💹 Rentabilidad Real y Margen de Ganancia</h3>
               <p class="text-xs text-slate-500">Cálculo neto: Ventas − Costo de lo Vendido − Gastos de Caja − Mermas</p>
             </div>
             <div class="flex items-center gap-2">
@@ -2663,436 +2514,32 @@
           </div>
         </div>
 
-        <!-- Gráficos Interactivos de Ventas Diarias y Ventas Mensuales -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div class="bg-white rounded-3xl p-5 shadow-xs border border-slate-200 space-y-3">
-            <div>
-              <span class="px-2 py-0.5 rounded bg-teal-100 text-teal-900 font-extrabold text-[10px]">GRÁFICO DIARIO</span>
-              <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Reporte Gráfico de Ventas Diarias (Últimos 7 Días — RD$)</h3>
-            </div>
-            <div class="h-64 relative">
-              <canvas id="chart-daily-sales"></canvas>
-            </div>
-          </div>
-
-          <div class="bg-white rounded-3xl p-5 shadow-xs border border-slate-200 space-y-3">
-            <div>
-              <span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 font-extrabold text-[10px]">GRÁFICO MENSUAL</span>
-              <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Reporte Gráfico de Ventas Mensuales (RD$)</h3>
-            </div>
-            <div class="h-64 relative">
-              <canvas id="chart-monthly-sales"></canvas>
-            </div>
-          </div>
-        </div>
-
-        <!-- Card Historial General de Ventas con Filtros -->
-        <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-xs border border-slate-200 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <h3 class="text-lg font-extrabold text-slate-900">Historial general de ventas</h3>
-            <div class="inline-flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl">
-              <button onclick="setSalesHistoryPeriod('HOY')" id="btn-period-HOY" class="px-4 py-2 rounded-xl text-xs font-extrabold transition bg-teal-600 text-white shadow-xs">
-                Hoy
-              </button>
-              <button onclick="setSalesHistoryPeriod('MES')" id="btn-period-MES" class="px-4 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:text-slate-900">
-                Este mes
-              </button>
-              <button onclick="setSalesHistoryPeriod('TODO')" id="btn-period-TODO" class="px-4 py-2 rounded-xl text-xs font-bold transition text-slate-600 hover:text-slate-900">
-                Todo
-              </button>
-            </div>
-          </div>
-
-          <div class="overflow-x-auto border border-slate-100 rounded-2xl">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200">
-                <tr>
-                  <th class="py-3.5 px-4">FECHA</th>
-                  <th class="py-3.5 px-4">CLIENTE</th>
-                  <th class="py-3.5 px-4">PAGO</th>
-                  <th class="py-3.5 px-4">SEGURO</th>
-                  <th class="py-3.5 px-4">DETALLE UNIDADES</th>
-                  <th class="py-3.5 px-4 text-right">TOTAL</th>
-                  <th class="py-3.5 px-4 text-center">FACTURA</th>
-                </tr>
-              </thead>
-              <tbody id="sys-tx-tbody" class="divide-y divide-slate-100"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    
-      <!-- ===================================================================== -->
-      <!-- SUB-VENTANA 4: ESTADÍSTICAS COMPARATIVAS (DIARIA, SEMANAL Y MENSUAL)  -->
-      <!-- ===================================================================== -->
-      <div id="rep-subpanel-comparativa" class="hidden space-y-6">
-        <!-- Encabezado de la Comparativa -->
-        <div class="bg-gradient-to-r from-slate-900 via-teal-950 to-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-sm border border-teal-800/60 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div class="flex items-center gap-2 mb-1">
-              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-500/20 text-teal-300 border border-teal-500/30 uppercase">
-                HERRAMIENTA ANALÍTICA COMPARATIVA
-              </span>
-              <span class="text-slate-400 text-xs">• FarmaSys POS</span>
-            </div>
-            <h2 class="text-xl sm:text-2xl font-extrabold tracking-tight">Estadísticas Comparativas de Venta</h2>
-            <p class="text-xs sm:text-sm text-slate-300 mt-0.5">
-              Comparativa de ventas Diarias (Hoy vs. Ayer), Semanales (Esta semana vs. Anterior) y Mensuales (Este mes vs. Anterior).
-            </p>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="loadAndRenderComparativeStats()" class="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer">
-              <span>🔄</span> <span>Actualizar Datos</span>
-            </button>
-            <button type="button" onclick="printComparativeSalesReport()" class="px-4 py-2.5 rounded-2xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-extrabold flex items-center gap-2 shadow transition cursor-pointer">
-              <span>🖨️</span> <span>Imprimir Informe Comparativo</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 3 Grandes Tarjetas Comparativas (KPIs) -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <!-- KPI 1: Comparativa Diaria -->
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
-            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-              <div class="flex items-center gap-2">
-                <span class="text-xl">📅</span>
-                <div>
-                  <h3 class="text-sm font-extrabold text-slate-900">Comparativa Diaria</h3>
-                  <p class="text-[10px] text-slate-400">Hoy vs. Ayer</p>
-                </div>
-              </div>
-              <span id="rep-comp-badge-daily" class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">
-                ▲ +0.0%
-              </span>
-            </div>
-            <div class="space-y-2 text-xs">
-              <div class="flex items-center justify-between p-2.5 rounded-xl bg-teal-50/70 border border-teal-100">
-                <div>
-                  <span class="font-bold text-teal-950 block">Venta Hoy:</span>
-                  <span id="rep-comp-daily-today-cnt" class="text-[10px] text-teal-700">0 facturas emitidas</span>
-                </div>
-                <span id="rep-comp-daily-today" class="text-base font-black text-teal-900">RD$ 0.00</span>
-              </div>
-              <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div>
-                  <span class="font-semibold text-slate-600 block">Venta Ayer:</span>
-                  <span id="rep-comp-daily-yesterday-cnt" class="text-[10px] text-slate-500">0 facturas emitidas</span>
-                </div>
-                <span id="rep-comp-daily-yesterday" class="text-sm font-bold text-slate-800">RD$ 0.00</span>
-              </div>
-              <div class="flex items-center justify-between p-2 rounded-xl bg-slate-50 text-[11px]">
-                <span class="text-slate-500">Mismo día semana anterior:</span>
-                <span id="rep-comp-daily-sameday-prev" class="font-bold text-slate-700">RD$ 0.00</span>
-              </div>
-              <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
-                <span class="font-extrabold text-slate-700">Diferencia Neta:</span>
-                <span id="rep-comp-daily-diff" class="text-sm font-black text-emerald-600">+RD$ 0.00</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- KPI 2: Comparativa Semanal -->
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
-            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-              <div class="flex items-center gap-2">
-                <span class="text-xl">📆</span>
-                <div>
-                  <h3 class="text-sm font-extrabold text-slate-900">Comparativa Semanal</h3>
-                  <p class="text-[10px] text-slate-400">Esta Semana vs. Semana Anterior</p>
-                </div>
-              </div>
-              <span id="rep-comp-badge-weekly" class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">
-                ▲ +0.0%
-              </span>
-            </div>
-            <div class="space-y-2 text-xs">
-              <div class="flex items-center justify-between p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-100">
-                <div>
-                  <span class="font-bold text-indigo-950 block">Esta Semana:</span>
-                  <span id="rep-comp-weekly-cur-range" class="text-[10px] text-indigo-600 block">--</span>
-                </div>
-                <span id="rep-comp-weekly-current" class="text-base font-black text-indigo-950">RD$ 0.00</span>
-              </div>
-              <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div>
-                  <span class="font-semibold text-slate-600 block">Semana Anterior:</span>
-                  <span id="rep-comp-weekly-prev-range" class="text-[10px] text-slate-400 block">--</span>
-                </div>
-                <span id="rep-comp-weekly-previous" class="text-sm font-bold text-slate-800">RD$ 0.00</span>
-              </div>
-              <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
-                <span class="font-extrabold text-slate-700">Diferencia Neta:</span>
-                <span id="rep-comp-weekly-diff" class="text-sm font-black text-emerald-600">+RD$ 0.00</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- KPI 3: Comparativa Mensual -->
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
-            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-              <div class="flex items-center gap-2">
-                <span class="text-xl">📊</span>
-                <div>
-                  <h3 class="text-sm font-extrabold text-slate-900">Comparativa Mensual</h3>
-                  <p class="text-[10px] text-slate-400">Este Mes vs. Mes Anterior</p>
-                </div>
-              </div>
-              <span id="rep-comp-badge-monthly" class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">
-                ▲ +0.0%
-              </span>
-            </div>
-            <div class="space-y-2 text-xs">
-              <div class="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100">
-                <div>
-                  <span class="font-bold text-emerald-950 block">Este Mes:</span>
-                  <span id="rep-comp-monthly-cur-label" class="text-[10px] text-emerald-600 block">--</span>
-                </div>
-                <span id="rep-comp-monthly-current" class="text-base font-black text-emerald-950">RD$ 0.00</span>
-              </div>
-              <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div>
-                  <span class="font-semibold text-slate-600 block">Mes Anterior:</span>
-                  <span id="rep-comp-monthly-prev-label" class="text-[10px] text-slate-400 block">--</span>
-                </div>
-                <span id="rep-comp-monthly-previous" class="text-sm font-bold text-slate-800">RD$ 0.00</span>
-              </div>
-              <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
-                <span class="font-extrabold text-slate-700">Diferencia Neta:</span>
-                <span id="rep-comp-monthly-diff" class="text-sm font-black text-emerald-600">+RD$ 0.00</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Gráfico Comparativo: Esta Semana vs. Semana Anterior día por día -->
-        <div class="bg-white rounded-3xl p-5 shadow-xs border border-slate-200 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span class="px-2 py-0.5 rounded bg-teal-100 text-teal-900 font-extrabold text-[10px]">COMPARATIVA VISUAL SEMANAL</span>
-              <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Ventas Día por Día: Esta Semana vs. Semana Anterior (RD$)</h3>
-              <p class="text-xs text-slate-500">Comparativa gráfica de los 7 días de la semana comercial (Lunes a Domingo)</p>
-            </div>
-            <div class="flex items-center gap-4 text-xs font-bold">
-              <span class="flex items-center gap-1.5 text-teal-700">
-                <span class="w-3 h-3 rounded bg-teal-500"></span> Esta Semana
-              </span>
-              <span class="flex items-center gap-1.5 text-slate-500">
-                <span class="w-3 h-3 rounded bg-slate-400"></span> Semana Anterior
-              </span>
-            </div>
-          </div>
-          <div class="h-72 relative">
-            <canvas id="chart-comparative-weekly"></canvas>
-          </div>
-        </div>
-
-        <!-- Tabla Interactiva Detallada: Desglose Diario Comparativo -->
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="text-base font-extrabold text-slate-900">Tabla Comparativa Día por Día (Esta Semana vs. Anterior)</h3>
-              <p class="text-xs text-slate-500">Análisis detallado de montos, diferencias absolutas en RD$ y porcentaje de crecimiento por jornada</p>
-            </div>
-            <button type="button" onclick="printComparativeSalesReport()" class="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
-              <span>🖨️</span> <span>Imprimir Esta Tabla</span>
-            </button>
-          </div>
-
-          <div class="overflow-x-auto border border-slate-200 rounded-2xl">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-[11px] font-bold uppercase text-slate-600 border-b border-slate-200">
-                <tr>
-                  <th class="py-3 px-4">Día</th>
-                  <th class="py-3 px-4">Fecha Actual</th>
-                  <th class="py-3 px-4">Fecha Anterior</th>
-                  <th class="py-3 px-4 text-right">Esta Semana (RD$)</th>
-                  <th class="py-3 px-4 text-right">Semana Anterior (RD$)</th>
-                  <th class="py-3 px-4 text-right">Diferencia (RD$)</th>
-                  <th class="py-3 px-4 text-center">Variación %</th>
-                  <th class="py-3 px-4 text-center">Tendencia</th>
-                </tr>
-              </thead>
-              <tbody id="rep-comparative-days-tbody" class="divide-y divide-slate-100">
-                <!-- Se llena dinámicamente -->
-              </tbody>
-              <tfoot id="rep-comparative-days-tfoot" class="bg-slate-50 font-extrabold text-slate-900 border-t-2 border-slate-200">
-                <!-- Se llena dinámicamente con totales -->
-              </tfoot>
-            </table>
-          </div>
-        </div>
-
-        <!-- Tabla Histórica Comparativa de los Últimos 6 Meses -->
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-4">
-          <div>
-            <h3 class="text-base font-extrabold text-slate-900">Tendencia Histórica Comparativa (Últimos 6 Meses)</h3>
-            <p class="text-xs text-slate-500">Evolución mensual de ventas consolidadas en RD$</p>
-          </div>
-          <div class="overflow-x-auto border border-slate-200 rounded-2xl">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-[11px] font-bold uppercase text-slate-600 border-b border-slate-200">
-                <tr>
-                  <th class="py-3 px-4">Mes</th>
-                  <th class="py-3 px-4 text-right">Total Facturado (RD$)</th>
-                  <th class="py-3 px-4 text-right">Comparación vs Mes Previo</th>
-                  <th class="py-3 px-4 text-center">Variación %</th>
-                  <th class="py-3 px-4 text-center">Desempeño</th>
-                </tr>
-              </thead>
-              <tbody id="rep-comparative-monthly-tbody" class="divide-y divide-slate-100">
-                <!-- Se llena dinámicamente -->
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-    
-      <!-- ========================================================= -->
-      <!-- SUB-VENTANA 5: DASHBOARD FINANCIERO Y CONCILIACIÓN CON IA -->
-      <!-- ========================================================= -->
-      <div id="rep-subpanel-finanzas" class="hidden space-y-6">
-        <!-- Selector de Período y Métricas Clave -->
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-teal-100 text-teal-900 border border-teal-300">EXCLUSIVO ROL_ADMIN_CAJA</span>
-              <h2 class="text-lg font-black text-slate-900 mt-1">Dashboard Financiero y Utilidad Real</h2>
-              <p class="text-xs text-slate-500">Cálculo de margen exacto de ganancia, desglose por canal de venta y método de pago.</p>
-            </div>
-            <!-- Selector Período: Día, Semana, Mes -->
-            <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-300 gap-1 text-xs">
-              <button type="button" id="btn-periodo-dia" onclick="loadDashboardFinanzas('dia')" class="px-3 py-1.5 rounded-lg font-black bg-teal-600 text-white shadow-xs">Día de Hoy</button>
-              <button type="button" id="btn-periodo-semana" onclick="loadDashboardFinanzas('semana')" class="px-3 py-1.5 rounded-lg font-bold text-slate-700 hover:bg-white">Últimos 7 Días</button>
-              <button type="button" id="btn-periodo-mes" onclick="loadDashboardFinanzas('mes')" class="px-3 py-1.5 rounded-lg font-bold text-slate-700 hover:bg-white">Mes Completo (30d)</button>
-            </div>
-          </div>
-
-          <!-- Tarjetas KPI Financieras -->
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3.5 pt-2">
-            <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-              <span class="text-[10px] font-black uppercase text-slate-500 block">Ventas Brutas</span>
-              <p id="fin-kpi-brutas" class="text-xl font-black text-slate-900 mt-1">RD$ 0.00</p>
-            </div>
-            <div class="p-4 rounded-2xl bg-amber-50 border border-amber-200">
-              <span class="text-[10px] font-black uppercase text-amber-800 block">Descuentos Otorgados</span>
-              <p id="fin-kpi-descuentos" class="text-xl font-black text-amber-900 mt-1">-RD$ 0.00</p>
-            </div>
-            <div class="p-4 rounded-2xl bg-teal-50 border border-teal-200">
-              <span class="text-[10px] font-black uppercase text-teal-800 block">Ventas Netas</span>
-              <p id="fin-kpi-netas" class="text-xl font-black text-teal-900 mt-1">RD$ 0.00</p>
-            </div>
-            <div class="p-4 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-md">
-              <span class="text-[10px] font-black uppercase tracking-wider block opacity-90">Utilidad / Ganancia Real</span>
-              <p id="fin-kpi-utilidad" class="text-2xl font-black mt-1">RD$ 0.00</p>
-              <span id="fin-kpi-margen" class="text-[10px] font-extrabold opacity-90 block mt-0.5">Margen: 0.0%</span>
-            </div>
-          </div>
-
-          <!-- Desglose por Método de Pago y Canal de Venta -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-            <!-- Métodos de Pago -->
-            <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-              <h4 class="text-xs font-black text-slate-900 uppercase">💳 Ingresos por Método de Pago</h4>
-              <div class="space-y-1.5 text-xs">
-                <div class="flex justify-between p-2 rounded-xl bg-white border border-slate-200">
-                  <span class="font-bold text-slate-700">💵 Efectivo:</span>
-                  <strong id="fin-metodo-efectivo" class="font-mono text-slate-900">RD$ 0.00</strong>
-                </div>
-                <div class="flex justify-between p-2 rounded-xl bg-white border border-slate-200">
-                  <span class="font-bold text-slate-700">💳 Tarjeta de Crédito/Débito:</span>
-                  <strong id="fin-metodo-tarjeta" class="font-mono text-slate-900">RD$ 0.00</strong>
-                </div>
-                <div class="flex justify-between p-2 rounded-xl bg-white border border-slate-200">
-                  <span class="font-bold text-slate-700">🏦 Transferencia Bancaria:</span>
-                  <strong id="fin-metodo-transferencia" class="font-mono text-slate-900">RD$ 0.00</strong>
-                </div>
-              </div>
-            </div>
-
-            <!-- Canales de Venta -->
-            <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-              <h4 class="text-xs font-black text-slate-900 uppercase">🏪 Ingresos por Canal de Venta</h4>
-              <div class="space-y-1.5 text-xs">
-                <div class="flex justify-between p-2 rounded-xl bg-white border border-slate-200">
-                  <span class="font-bold text-slate-700">🛒 Punto de Venta Físico (POS):</span>
-                  <strong id="fin-canal-pos" class="font-mono text-slate-900">RD$ 0.00</strong>
-                </div>
-                <div class="flex justify-between p-2 rounded-xl bg-white border border-slate-200">
-                  <span class="font-bold text-slate-700">📱 WhatsApp Oficial:</span>
-                  <strong id="fin-canal-wa" class="font-mono text-slate-900">RD$ 0.00</strong>
-                </div>
-                <div class="flex justify-between p-2 rounded-xl bg-white border border-slate-200">
-                  <span class="font-bold text-slate-700">🌐 App de Usuarios / Web:</span>
-                  <strong id="fin-canal-app" class="font-mono text-slate-900">RD$ 0.00</strong>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- CONCILIACIÓN BANCARIA ANTI-FRAUDE CON IA (SUBIDA DE VÁUCHER) -->
-        <div class="bg-white rounded-3xl p-5 border-2 border-indigo-200 shadow-sm space-y-4">
+        <!-- Cierre de Turno / Arqueo de Caja -->
+        <div class="bg-white rounded-3xl p-5 border border-teal-200 shadow-xs space-y-4">
           <div class="flex items-center gap-2.5">
-            <span class="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center text-lg shadow-sm">🛡️</span>
+            <span class="w-10 h-10 rounded-2xl bg-teal-600 text-white flex items-center justify-center text-lg shadow-xs">⚖️</span>
             <div>
-              <h3 class="text-base font-black text-indigo-950">Conciliación Bancaria Anti-Fraude con IA (Gemini 2.5 Flash)</h3>
-              <p class="text-xs text-slate-600">Sube el comprobante de transferencia bancaria. Farma extraerá el banco, fecha, monto y referencia única evitando váuchers reutilizados o montos alterados.</p>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
-            <div class="md:col-span-6 space-y-3">
-              <div>
-                <label class="block text-xs font-black text-slate-700 uppercase mb-1">Monto de Venta Esperado (RD$)</label>
-                <input id="conciliacion-monto-esperado" type="number" step="0.01" placeholder="Ej: 240.00" class="w-full px-3 py-2 rounded-xl border-2 border-indigo-300 font-mono font-bold text-sm" />
-              </div>
-              <div>
-                <label class="block text-xs font-black text-slate-700 uppercase mb-1">Subir Imagen del Váucher / Comprobante</label>
-                <input id="conciliacion-file-input" type="file" accept="image/*" class="w-full p-2 border-2 border-dashed border-indigo-300 rounded-xl bg-indigo-50/50 text-xs font-semibold cursor-pointer" />
-              </div>
-              <button type="button" onclick="ejecutarConciliacionIa()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow transition cursor-pointer">
-                🔍 Validar Váucher con IA Anti-Fraude
-              </button>
-            </div>
-
-            <!-- Resultado de Conciliación -->
-            <div id="conciliacion-resultado-box" class="md:col-span-6 p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-center text-center">
-              <span class="text-3xl mb-1">📄</span>
-              <p class="text-xs font-bold text-slate-500">Los datos del comprobante analizados por Farma se mostrarán aquí.</p>
-            </div>
-          </div>
-        </div>
-
-        <!-- CIERRE DE TURNO / ARQUEO DE CAJA ASISTIDO -->
-        <div class="bg-white rounded-3xl p-5 border-2 border-teal-300 shadow-sm space-y-4">
-          <div class="flex items-center gap-2.5">
-            <span class="w-10 h-10 rounded-2xl bg-teal-600 text-white flex items-center justify-center text-lg shadow-sm">⚖️</span>
-            <div>
-              <h3 class="text-base font-black text-slate-900">Cierre de Turno / Arqueo de Caja Asistido</h3>
-              <p class="text-xs text-slate-600">Ingresa el dinero físico contado en la gaveta. Farma cruzará el valor contra las ventas en efectivo registradas y proyectará el Resumen Ejecutivo en su burbuja 3D.</p>
+              <h3 class="text-base font-black text-slate-900">Cierre de Turno / Arqueo de Caja</h3>
+              <p class="text-xs text-slate-500">Ingresa el efectivo físico contado en gaveta para cuadrarlo contra las ventas en efectivo registradas.</p>
             </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="block text-xs font-black text-slate-700 uppercase mb-1">Cajero de Turno</label>
-              <input id="cierre-cajero-nombre" type="text" value="Cajero Davalsi" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-xs" />
+              <input id="cierre-cajero-nombre" type="text" value="Cajero" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-xs" />
             </div>
             <div>
-              <label class="block text-xs font-black text-slate-700 uppercase mb-1">Efectivo Físico Contado en Gaveta (RD$)</label>
+              <label class="block text-xs font-black text-slate-700 uppercase mb-1">Efectivo Físico Contado (RD$)</label>
               <input id="cierre-efectivo-contado" type="number" step="0.01" placeholder="RD$ 0.00" class="w-full px-3 py-2 rounded-xl border-2 border-teal-400 font-mono font-black text-sm" />
             </div>
             <div class="flex items-end">
               <button type="button" onclick="ejecutarCierreCajaAsistido()" class="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs shadow transition cursor-pointer">
-                ⚖️ Ejecutar Cierre Asistido con Farma
+                ⚖️ Ejecutar Arqueo de Caja
               </button>
             </div>
           </div>
 
-          <!-- Resultado del Cierre -->
           <div id="cierre-resultado-display" class="hidden p-4 rounded-2xl border-2 space-y-2"></div>
         </div>
       </div>
@@ -3388,78 +2835,48 @@
     <!-- =====================================================================
          MÓDULO 9: WHATSAPP BUSINESS API ENGINE & SIMULADOR EN VIVO
          ===================================================================== -->
-    <section id="view-whatsapp" class="hidden space-y-6">
-      <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-xs flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="goSysBack()" class="px-3 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">← Atrás</button>
-          <button type="button" onclick="switchSysTab('pos')" id="btn-back-pos-wa" class="px-3 py-1 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-extrabold transition">🛒 Volver al Mostrador (POS)</button>
-          <span class="text-xs text-slate-500 font-semibold ml-2">Módulo: Historial y Notificaciones WhatsApp</span>
-        </div>
-      </div>
-      <div class="bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900 text-white rounded-3xl p-6 shadow-xl flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <section id="view-whatsapp" class="hidden space-y-5">
+      <div class="bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900 text-white rounded-3xl p-5 shadow-md flex flex-wrap items-center justify-between gap-4">
         <div class="space-y-1">
-          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold border border-emerald-500/30">
-            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-            <span>MOTOR DE MENSAJERÍA AUTOMATIZADO ACTIVO</span>
-          </div>
-          <h2 class="text-xl sm:text-2xl font-extrabold">Integración WhatsApp Business API</h2>
-          <p class="text-xs text-slate-300 max-w-2xl leading-relaxed">
-            Cada vez que un paciente confirma un pedido (en Efectivo, Tarjeta o Depósito), el sistema envía automáticamente:
-            1) Confirmación con número de orden al WhatsApp del cliente, y 2) Alerta de despacho con enlace a la receta al WhatsApp de la farmacia.
+          <h2 class="text-xl sm:text-2xl font-extrabold flex items-center gap-2">
+            <span>💬</span> <span>Órdenes y Mensajes de WhatsApp</span>
+          </h2>
+          <p class="text-xs text-teal-100/90 max-w-2xl">
+            Habla directamente con el cliente sobre cada orden y dale salida al despachar a domicilio o retirar en farmacia para mantener la bandeja limpia.
           </p>
         </div>
         <div class="flex items-center gap-2 shrink-0">
-          <button type="button" onclick="loadSysWhatsAppLogs()" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition flex items-center gap-2">
-            <span>🔄</span> <span>Actualizar Mensajes</span>
+          <button type="button" onclick="loadSysWhatsAppLogs()" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition flex items-center gap-2 cursor-pointer">
+            <span>🔄</span> <span>Actualizar</span>
           </button>
         </div>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <!-- Bandeja de Mensajes WhatsApp en Tiempo Real -->
-        <div class="lg:col-span-8 bg-white rounded-3xl p-6 shadow-xs border border-slate-200 space-y-4">
-          <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-            <div>
-              <h3 class="font-extrabold text-slate-900 text-sm">Historial de Despachos WhatsApp en Vivo</h3>
-              <p class="text-xs text-slate-500">Visualiza los mensajes en formato de burbujas tipo chat</p>
-            </div>
-            <span id="wa-logs-counter-badge" class="px-2.5 py-1 rounded-full bg-teal-100 text-teal-800 font-mono font-bold text-xs">0 mensajes</span>
-          </div>
-          <div id="wa-logs-container-full" class="space-y-3 max-h-[600px] overflow-y-auto pr-2 wa-chat-bg p-4 rounded-2xl border border-slate-200"></div>
-        </div>
-
-        <!-- Panel Lateral Informativo y Parámetros -->
-        <div class="lg:col-span-4 space-y-5">
-          <div class="bg-white rounded-3xl p-5 shadow-xs border border-slate-200 space-y-4 text-xs">
-            <h4 class="font-extrabold text-slate-900 uppercase tracking-wider text-[11px]">Canales Conectados</h4>
-            <div class="space-y-2">
-              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center gap-3">
-                <span class="text-2xl">📱</span>
-                <div>
-                  <p class="font-bold text-slate-800">WhatsApp del Cliente</p>
-                  <p class="text-[10px] text-slate-500">Recibe confirmación transaccional con su número de orden y monto</p>
-                </div>
-              </div>
-              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center gap-3">
-                <span class="text-2xl">🏥</span>
-                <div>
-                  <p class="font-bold text-slate-800">WhatsApp de la Sucursal</p>
-                  <p class="text-[10px] text-slate-500">Recibe el pedido detallado, empaques, dirección y enlace a la receta</p>
-                </div>
-              </div>
-            </div>
+      <!-- Pestañas de Cola Activa vs. Despachadas + Buscador -->
+      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs border border-slate-200 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div class="inline-flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl">
+            <button type="button" id="wa-tab-ACTIVAS" onclick="setWhatsAppInboxFilter('ACTIVAS')" class="px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 text-white shadow-xs transition cursor-pointer flex items-center gap-1.5">
+              <span>📥</span> <span>Pendientes por Despachar (<span id="wa-cnt-activas">0</span>)</span>
+            </button>
+            <button type="button" id="wa-tab-DESPACHADAS" onclick="setWhatsAppInboxFilter('DESPACHADAS')" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer flex items-center gap-1.5">
+              <span>✅</span> <span>Despachadas / Historial (<span id="wa-cnt-despachadas">0</span>)</span>
+            </button>
           </div>
 
-          <div class="bg-gradient-to-br from-teal-50 to-emerald-50 rounded-3xl p-5 border border-teal-200 space-y-3 text-xs">
-            <h4 class="font-extrabold text-teal-950">💡 Cómo Probar el Flujo Completo</h4>
-            <ol class="space-y-2 text-teal-900 list-decimal list-inside leading-relaxed text-[11px]">
-              <li>Abre la <a href="/app" target="_blank" class="font-extrabold underline text-teal-700">App de Pacientes</a> en otra pestaña.</li>
-              <li>Agrega medicamentos al carrito y selecciona <strong>Efectivo</strong> (o Tarjeta/Depósito).</li>
-              <li>Confirma el pedido.</li>
-              <li>Regresa aquí y verás aparecer inmediatamente las 2 notificaciones con el texto formateado.</li>
-            </ol>
+          <div class="flex items-center gap-2 w-full sm:w-auto">
+            <input
+              id="wa-inbox-search"
+              type="text"
+              oninput="renderSysWhatsAppOrders()"
+              placeholder="🔍 Buscar orden, teléfono o mensaje..."
+              class="w-full sm:w-72 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:border-teal-600"
+            />
+            <span id="wa-logs-counter-badge" class="hidden sm:inline-block px-2.5 py-1.5 rounded-xl bg-teal-50 text-teal-800 border border-teal-200 font-mono font-bold text-xs shrink-0">0 activas</span>
           </div>
         </div>
+
+        <div id="wa-logs-container-full" class="space-y-3.5 max-h-[68vh] overflow-y-auto pr-1"></div>
       </div>
     </section>
 
@@ -3770,8 +3187,15 @@
           <input id="nf-clonar" type="checkbox" class="rounded text-teal-600" />
           <span>Iniciar con inventario limpio en blanco (0 productos de prueba)</span>
         </label>
-        <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-teal-700 text-white font-extrabold text-sm shadow">
+        <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-teal-700 text-white font-extrabold text-sm shadow cursor-pointer">
           ✅ Crear Farmacia e Iniciar Sesión
+        </button>
+        <button
+          type="button"
+          onclick="if(window.farmaBackup) window.farmaBackup.openRestoreModal();"
+          class="w-full py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-xs transition cursor-pointer flex items-center justify-center gap-2"
+        >
+          <span>📤</span> <span>Ya tengo un Respaldo (.zip) — Restaurar Mi Farmacia</span>
         </button>
       </form>
     </div>
@@ -4031,129 +3455,237 @@
 
   <!-- MODAL NUEVO MEDICAMENTO -->
   <div id="new-product-modal" class="fixed inset-0 z-[100] bg-slate-950/70 hidden items-center justify-center p-4">
-    <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+    <div class="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-3.5 max-h-[94vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
-          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-100 text-teal-900 uppercase">ALTA DE PRODUCTOS</span>
-          <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Registrar Producto o Mercancía</h3>
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-100 text-teal-900 uppercase">ALTA RÁPIDA DE INVENTARIO</span>
+          <h3 class="text-base font-extrabold text-slate-900 mt-0.5">Introducir Medicamento o Mercancía</h3>
         </div>
-        <button onclick="closeNewProductModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">✕</button>
+        <button type="button" onclick="closeNewProductModal()" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 font-bold text-sm transition">✕</button>
       </div>
 
-      <!-- Selector de Tipo: Mercancía vs Medicamento -->
+      <!-- Selector de Tipo: Medicamento (default) vs Mercancía -->
       <div class="p-1 bg-slate-100 rounded-2xl grid grid-cols-2 gap-1 text-xs">
-        <button type="button" id="np-tab-merch" onclick="setNewProductType('MERCANCIA')" class="py-2 px-3 rounded-xl font-extrabold transition bg-white text-slate-900 shadow-xs flex items-center justify-center gap-1.5">
-          <span>🛍️</span> <span>Mercancía / Cuidado Personal</span>
+        <button type="button" id="np-tab-med" onclick="setNewProductType('MEDICAMENTO')" class="py-2 px-3 rounded-xl font-extrabold transition bg-white text-teal-900 shadow-xs flex items-center justify-center gap-1.5">
+          <span>💊</span> <span>Medicamento</span>
         </button>
-        <button type="button" id="np-tab-med" onclick="setNewProductType('MEDICAMENTO')" class="py-2 px-3 rounded-xl font-bold transition text-slate-600 hover:text-slate-900 flex items-center justify-center gap-1.5">
-          <span>💊</span> <span>Medicamento con Blíster/Caja</span>
+        <button type="button" id="np-tab-merch" onclick="setNewProductType('MERCANCIA')" class="py-2 px-3 rounded-xl font-bold transition text-slate-600 hover:text-slate-900 flex items-center justify-center gap-1.5">
+          <span>🛍️</span> <span>Mercancía</span>
         </button>
       </div>
 
-      <form onsubmit="submitNewProduct(event)" class="space-y-3.5 text-xs">
-        <!-- Código de Barras y Categoría -->
+      <form id="new-product-form" onsubmit="submitNewProduct(event)" class="space-y-3 text-xs">
+        <!-- 1. Nombre Comercial y Principio Activo -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <div class="flex items-center justify-between mb-1">
-              <label class="block font-bold text-slate-700">Código de Barras *</label>
-              <button type="button" onclick="generateRandomBarcode()" class="text-[10px] font-bold text-teal-700 hover:underline">⚡ Generar Código</button>
-            </div>
-            <input id="np-barcode" type="text" required placeholder="Escanee o genere..." class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs font-bold" />
+            <label class="block font-bold text-slate-700 mb-1">Nombre del Medicamento / Artículo *</label>
+            <input id="np-name" type="text" required placeholder="Ej. Acetaminofén Genfar / Amoxil" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none" />
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Categoría *</label>
-            <input id="np-category" list="np-categories-list" required placeholder="Ej. Cuidado Personal, Limas, etc." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
-            <datalist id="np-categories-list">
-              <option value="Cuidado Personal"></option>
-              <option value="Limas y Manicura"></option>
-              <option value="Higiene y Belleza"></option>
-              <option value="Material Médico y Curaciones"></option>
-              <option value="Analgésicos y Antipiréticos"></option>
-              <option value="Antibióticos"></option>
-              <option value="Gastrointestinal"></option>
-              <option value="Antialérgicos y Respiratorios"></option>
-              <option value="Cardiovascular"></option>
-              <option value="Misceláneos"></option>
+            <label id="np-label-active" class="block font-bold text-slate-700 mb-1">Principio Activo *</label>
+            <input id="np-active" type="text" required placeholder="Ej. Acetaminofén, Amoxicilina, Losartán" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold text-slate-800 focus:border-teal-600 focus:outline-none" />
+          </div>
+        </div>
+
+        <!-- 2. Presentación (Desplegable completo) y Concentración -->
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div class="sm:col-span-7">
+            <label class="block font-bold text-slate-700 mb-1">Presentación / Forma Farmacéutica *</label>
+            <select id="np-presentation" onchange="onNewProductPresentationChange()" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:border-teal-600 focus:outline-none">
+              <optgroup label="💊 Sólidos Orales (Unidad / Blíster / Caja)">
+                <option value="Tableta">Tableta</option>
+                <option value="Comprimido">Comprimido</option>
+                <option value="Cápsula">Cápsula</option>
+                <option value="Cápsula Blanda">Cápsula Blanda</option>
+                <option value="Gragea">Gragea</option>
+                <option value="Tableta Masticable">Tableta Masticable</option>
+                <option value="Tableta Efervescente">Tableta Efervescente</option>
+                <option value="Tableta Sublingual">Tableta Sublingual</option>
+                <option value="Sobre / Polvo Oral">Sobre / Polvo Oral</option>
+              </optgroup>
+              <optgroup label="🧴 Líquidos Orales (Frascos / Goteros)">
+                <option value="Jarabe (Frasco)">Jarabe (Frasco)</option>
+                <option value="Suspensión Oral (Frasco)">Suspensión Oral (Frasco)</option>
+                <option value="Solución Oral (Frasco)">Solución Oral (Frasco)</option>
+                <option value="Gotas Orales (Frasco)">Gotas Orales (Frasco)</option>
+                <option value="Ampolla Bebible">Ampolla Bebible</option>
+              </optgroup>
+              <optgroup label="💉 Inyectables y Parenterales">
+                <option value="Ampolla Inyectable">Ampolla Inyectable</option>
+                <option value="Vial / Frasco Ampolla">Vial / Frasco Ampolla</option>
+                <option value="Jeringa Precargada">Jeringa Precargada</option>
+                <option value="Suero / Solución IV">Suero / Solución IV</option>
+              </optgroup>
+              <optgroup label="🩹 Tópicos y Dermatológicos">
+                <option value="Crema (Tubo)">Crema (Tubo)</option>
+                <option value="Pomada / Ungüento (Tubo)">Pomada / Ungüento (Tubo)</option>
+                <option value="Gel (Tubo)">Gel (Tubo)</option>
+                <option value="Loción / Solución Tópica">Loción / Solución Tópica</option>
+                <option value="Parche Transdérmico">Parche Transdérmico</option>
+                <option value="Champú Medicado">Champú Medicado</option>
+                <option value="Polvo Tópico">Polvo Tópico</option>
+              </optgroup>
+              <optgroup label="👁️ Oftálmicos, Óticos y Respiratorios">
+                <option value="Gotas Oftálmicas (Colirio)">Gotas Oftálmicas (Colirio)</option>
+                <option value="Gotas Óticas">Gotas Óticas</option>
+                <option value="Spray Nasal">Spray Nasal</option>
+                <option value="Inhalador / Aerosol">Inhalador / Aerosol</option>
+                <option value="Solución para Nebulizar">Solución para Nebulizar</option>
+              </optgroup>
+              <optgroup label="🩺 Rectales y Vaginales">
+                <option value="Supositorio">Supositorio</option>
+                <option value="Óvulo Vaginal">Óvulo Vaginal</option>
+                <option value="Crema Vaginal">Crema Vaginal</option>
+                <option value="Enema">Enema</option>
+              </optgroup>
+              <optgroup label="🛍️ Otros / Insumos y Mercancía">
+                <option value="Unidad / Pieza">Unidad / Pieza</option>
+                <option value="Frasco">Frasco</option>
+                <option value="Tubo">Tubo</option>
+                <option value="Caja / Estuche">Caja / Estuche</option>
+                <option value="Paquete / Rollo">Paquete / Rollo</option>
+                <option value="OTRA">Otra presentación (escribir)...</option>
+              </optgroup>
+            </select>
+            <input id="np-presentation-custom" type="text" oninput="updateNewProductLiveSummary()" placeholder="Escribe la presentación (ej. Carpule, Lápiz Insulina)" class="hidden mt-1.5 w-full px-3 py-1.5 rounded-xl border border-teal-400 bg-teal-50/40 text-xs font-bold text-slate-900" />
+          </div>
+          <div class="sm:col-span-5">
+            <label class="block font-bold text-slate-700 mb-1">Concentración / Dosis <span class="text-slate-400 font-normal">(opc.)</span></label>
+            <input id="np-conc" type="text" placeholder="Ej. 500 mg, 100 mg/5 mL, 120 mL" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold text-slate-800 focus:border-teal-600 focus:outline-none" />
+          </div>
+        </div>
+
+        <!-- 3. Ubicación, Lote y Fecha de Vencimiento -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">📍 Ubicación / Anaquel *</label>
+            <input id="np-shelf" list="np-shelves-list" type="text" required placeholder="Ej. Anaquel A-1, Nevera" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-xs focus:border-teal-600 focus:outline-none" />
+            <datalist id="np-shelves-list">
+              <option value="Anaquel A-01"></option>
+              <option value="Anaquel B-01"></option>
+              <option value="Mostrador Principal"></option>
+              <option value="Vitrina Controlados"></option>
+              <option value="Nevera / Cadena de Frío"></option>
             </datalist>
           </div>
-        </div>
-
-        <!-- Nombre Comercial -->
-        <div>
-          <label class="block font-bold text-slate-700 mb-1">Nombre Comercial / Descripción del Artículo *</label>
-          <input id="np-name" type="text" required placeholder="Ej. Desodorante Rexona Clinical Men 50g / Lima de Uñas Esmeril" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-extrabold text-slate-900" />
-        </div>
-
-        <!-- Principio Activo o Marca y Ubicación -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label id="np-label-active" class="block font-bold text-slate-700 mb-1">Marca / Fabricante o Principio Activo</label>
-            <input id="np-active" type="text" placeholder="Ej. Unilever, Trim, Pfizer, etc." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+            <label class="block font-bold text-slate-700 mb-1">🏷️ Número de Lote *</label>
+            <input id="np-lote" type="text" required placeholder="Ej. LOT-2026-A1" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs font-bold focus:border-teal-600 focus:outline-none" />
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Ubicación / Anaquel / Pasillo *</label>
-            <input id="np-shelf" type="text" required placeholder="Ej. Pasillo 1 - Cuidado Personal" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium" />
+            <label class="block font-bold text-slate-700 mb-1">📅 Fecha Vencimiento *</label>
+            <input id="np-expiry" type="date" required oninput="updateNewProductLiveSummary()" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs font-bold focus:border-teal-600 focus:outline-none" />
           </div>
+          <p id="np-expiry-warning" class="hidden sm:col-span-3 text-[11px] font-bold px-2.5 py-1.5 rounded-lg"></p>
         </div>
 
-        <!-- Lote y Vencimiento -->
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-slate-700 mb-1">Número de Lote *</label>
-            <input id="np-lote" type="text" required placeholder="LOT-2026-X1" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs font-bold" />
-          </div>
-          <div>
-            <label class="block font-bold text-slate-700 mb-1">Fecha de Vencimiento *</label>
-            <input id="np-expiry" type="date" required class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs font-bold" />
-          </div>
-        </div>
-
-        <!-- Configuración de Empaques y Stock -->
+        <!-- 4. Precio, Stock Inicial y Empaque (se adapta automáticamente a la presentación) -->
         <div class="p-3.5 rounded-2xl bg-teal-50/70 border border-teal-200 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <span class="font-extrabold text-teal-950 text-[11px]">Unidad Mínima y Empaques</span>
-            <span id="np-pack-mode-badge" class="text-[10px] font-bold text-teal-700">Venta por Unidad / Pieza</span>
+          <div class="flex flex-wrap items-center justify-between gap-1">
+            <span class="font-extrabold text-teal-950 text-[11px]">💰 Precio, Stock y Empaque</span>
+            <span id="np-pack-mode-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-teal-800 border border-teal-200">💊 Fraccionable: Unidad, Blíster y Caja</span>
           </div>
-          <div class="grid grid-cols-3 gap-2">
-            <div id="np-ublist-wrap" class="hidden">
-              <label class="block text-teal-900 font-semibold text-[10px]">Unid/Blíster</label>
-              <input id="np-u-blister" type="number" min="1" value="1" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold" />
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="col-span-2 sm:col-span-1">
+              <label id="np-price-label" class="block text-teal-950 font-extrabold text-[10px]">Precio / Tableta (RD$) *</label>
+              <input id="np-price" type="number" step="0.01" min="0.1" required placeholder="0.00" oninput="updateNewProductLiveSummary()" class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-teal-400 bg-white font-mono font-extrabold text-slate-900 text-sm focus:border-teal-700 focus:outline-none" />
+            </div>
+            <div id="np-ublist-wrap">
+              <label id="np-label-ublist" class="block text-teal-900 font-semibold text-[10px]">Unid. por Blíster</label>
+              <input id="np-u-blister" type="number" min="1" value="10" placeholder="10" oninput="updateNewProductLiveSummary()" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold text-sm" />
             </div>
             <div>
-              <label id="np-label-bcaja" class="block text-teal-900 font-semibold text-[10px]">Unid. por Caja/Bulto</label>
-              <input id="np-b-caja" type="number" min="1" value="12" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold" />
-            </div>
-            <div>
-              <label class="block text-teal-900 font-semibold text-[10px]">Stock Inicial (Unid.) *</label>
-              <input id="np-stock-init" type="number" min="0" required value="24" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-mono font-bold text-sm" />
+              <label id="np-label-ucaja" class="block text-teal-900 font-semibold text-[10px]">Unid. por Caja</label>
+              <input id="np-u-caja" type="number" min="1" value="100" placeholder="100" oninput="updateNewProductLiveSummary()" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold text-sm" />
             </div>
             <div>
               <label class="block text-teal-900 font-semibold text-[10px]">Alerta Stock Bajo</label>
-              <input id="np-min-stock" type="number" min="1" value="5" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold" />
+              <input id="np-min-stock" type="number" min="1" value="10" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold text-sm" />
             </div>
           </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-1 border-t border-teal-200/70">
+            <div class="sm:col-span-4">
+              <label class="block text-teal-950 font-extrabold text-[10px]">Stock Inicial *</label>
+              <input id="np-stock-init" type="number" min="0" required value="100" oninput="updateNewProductLiveSummary()" class="w-full mt-0.5 px-2.5 py-1.5 rounded-lg border border-teal-400 bg-white font-mono font-extrabold text-sm" />
+            </div>
+            <div class="sm:col-span-4">
+              <label class="block text-teal-900 font-semibold text-[10px]">Ingresar stock en:</label>
+              <select id="np-stock-unit-mode" onchange="updateNewProductLiveSummary()" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold text-xs text-slate-800">
+                <option value="UNIDADES">Unidades sueltas</option>
+                <option value="CAJAS">Cajas completas</option>
+              </select>
+            </div>
+            <div id="np-rx-wrap" class="sm:col-span-4">
+              <label class="flex items-center gap-2 font-bold text-amber-900 bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-300 cursor-pointer">
+                <input id="np-rx" type="checkbox" />
+                <span class="text-[11px]">🩺 Con Receta</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Resumen en vivo de stock y precios -->
+          <div id="np-live-summary" class="text-[11px] font-semibold text-teal-900 bg-white/90 border border-teal-200 rounded-xl px-3 py-1.5">
+            Stock total: 30 Tabletas (3 blísteres / 1 caja)
+          </div>
         </div>
 
-        <!-- Precio y Receta -->
-        <div class="grid grid-cols-2 gap-3 items-center">
-          <div>
-            <label class="block font-bold text-slate-700 mb-1">Precio Unitario de Venta (RD$) *</label>
-            <input id="np-price" type="number" step="0.01" min="0.1" required placeholder="0.00" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-extrabold text-slate-900 text-sm" />
+        <!-- 5. Plegable Opcional: Código de Barras, Categoría, Laboratorio y Costo -->
+        <details id="np-extra-details" class="rounded-2xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+          <summary class="px-3.5 py-2.5 cursor-pointer font-extrabold text-slate-700 hover:bg-slate-100/80 flex items-center justify-between select-none">
+            <span>⚙️ Más opciones <span class="font-normal text-slate-500">(Código de barras, Categoría, Laboratorio, Costo)</span></span>
+            <span class="text-[10px] font-bold text-teal-700">Desplegar ▾</span>
+          </summary>
+          <div class="p-3.5 pt-2 border-t border-slate-200 space-y-2.5 bg-white">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="block font-bold text-slate-700">Código de Barras</label>
+                  <button type="button" onclick="generateRandomBarcode()" class="text-[10px] font-bold text-teal-700 hover:underline">⚡ Nuevo código</button>
+                </div>
+                <input id="np-barcode" type="text" placeholder="Auto-generado o escanear..." class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 font-mono text-xs font-bold" />
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Categoría</label>
+                <input id="np-category" list="np-categories-list" placeholder="Ej. Analgésicos, Antibióticos..." class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold" />
+                <datalist id="np-categories-list">
+                  <option value="Analgésicos y Antipiréticos"></option>
+                  <option value="Antibióticos"></option>
+                  <option value="Antiinflamatorios"></option>
+                  <option value="Antialérgicos y Respiratorios"></option>
+                  <option value="Cardiovascular / Hipertensión"></option>
+                  <option value="Diabetes / Endocrino"></option>
+                  <option value="Gastrointestinal"></option>
+                  <option value="Dermatológico / Tópico"></option>
+                  <option value="Oftálmico y Ótico"></option>
+                  <option value="Vitaminas y Suplementos"></option>
+                  <option value="Pediátrico"></option>
+                  <option value="Material Médico y Curaciones"></option>
+                  <option value="Cuidado Personal"></option>
+                  <option value="Misceláneos"></option>
+                </datalist>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Laboratorio / Fabricante</label>
+                <input id="np-lab" type="text" placeholder="Ej. Rowe, Sued & Fargesa, Genfar, Pfizer" class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs" />
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Costo Unitario (RD$) <span class="text-slate-400 font-normal">(opc.)</span></label>
+                <input id="np-cost" type="number" step="0.01" min="0" placeholder="Ej. 3.50" oninput="updateNewProductLiveSummary()" class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 font-mono text-xs font-bold" />
+              </div>
+            </div>
           </div>
-          <div id="np-rx-wrap" class="hidden">
-            <label class="flex items-center gap-2 font-bold text-amber-900 bg-amber-50 p-2.5 rounded-xl border border-amber-300 cursor-pointer mt-3">
-              <input id="np-rx" type="checkbox" />
-              <span class="text-[11px]">🩺 Requiere Receta Médica</span>
-            </label>
-          </div>
-        </div>
+        </details>
 
-        <div class="flex items-center gap-3 pt-2">
+        <div class="flex items-center gap-3 pt-1">
           <button type="button" onclick="closeNewProductModal()" class="w-1/2 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs transition border border-slate-200">
             Cancelar
           </button>
           <button type="submit" class="w-1/2 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow transition">
-            💾 Guardar Producto en Farmacia
+            💾 Guardar en Inventario
           </button>
         </div>
       </form>
@@ -4248,13 +3780,8 @@
             <input id="rx-in-diagnostico" type="text" placeholder="Ej. Faringoamigdalitis Aguda" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Foto o Escaneo de la Receta (URL o Cargar Archivo)</label>
-            <div class="flex items-center gap-2">
-              <input id="rx-in-img-url" type="text" placeholder="/api/sample-prescription.svg" value="/api/sample-prescription.svg" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 font-mono text-[11px]" />
-              <button type="button" onclick="setPresetSampleRx()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold shrink-0">
-                📄 Muestra
-              </button>
-            </div>
+            <label class="block font-bold text-slate-700 mb-1">Foto o Escaneo de la Receta (URL opcional)</label>
+            <input id="rx-in-img-url" type="text" placeholder="Opcional: URL de la foto de la receta" value="" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-[11px]" />
           </div>
         </div>
 
@@ -4297,17 +3824,79 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-3 gap-2">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Presentación / Forma Farmacéutica</label>
+            <select id="edit-prod-presentation" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900">
+              <optgroup label="💊 Sólidos Orales">
+                <option value="Tableta">Tableta</option>
+                <option value="Comprimido">Comprimido</option>
+                <option value="Cápsula">Cápsula</option>
+                <option value="Cápsula Blanda">Cápsula Blanda</option>
+                <option value="Gragea">Gragea</option>
+                <option value="Tableta Masticable">Tableta Masticable</option>
+                <option value="Tableta Efervescente">Tableta Efervescente</option>
+                <option value="Tableta Sublingual">Tableta Sublingual</option>
+                <option value="Sobre / Polvo Oral">Sobre / Polvo Oral</option>
+              </optgroup>
+              <optgroup label="🧴 Líquidos Orales">
+                <option value="Jarabe (Frasco)">Jarabe (Frasco)</option>
+                <option value="Suspensión Oral (Frasco)">Suspensión Oral (Frasco)</option>
+                <option value="Solución Oral (Frasco)">Solución Oral (Frasco)</option>
+                <option value="Gotas Orales (Frasco)">Gotas Orales (Frasco)</option>
+                <option value="Ampolla Bebible">Ampolla Bebible</option>
+              </optgroup>
+              <optgroup label="💉 Inyectables">
+                <option value="Ampolla Inyectable">Ampolla Inyectable</option>
+                <option value="Vial / Frasco Ampolla">Vial / Frasco Ampolla</option>
+                <option value="Jeringa Precargada">Jeringa Precargada</option>
+                <option value="Suero / Solución IV">Suero / Solución IV</option>
+              </optgroup>
+              <optgroup label="🩹 Tópicos">
+                <option value="Crema (Tubo)">Crema (Tubo)</option>
+                <option value="Pomada / Ungüento (Tubo)">Pomada / Ungüento (Tubo)</option>
+                <option value="Gel (Tubo)">Gel (Tubo)</option>
+                <option value="Loción / Solución Tópica">Loción / Solución Tópica</option>
+                <option value="Parche Transdérmico">Parche Transdérmico</option>
+                <option value="Champú Medicado">Champú Medicado</option>
+                <option value="Polvo Tópico">Polvo Tópico</option>
+              </optgroup>
+              <optgroup label="👁️ Oftálmicos / Respiratorios">
+                <option value="Gotas Oftálmicas (Colirio)">Gotas Oftálmicas (Colirio)</option>
+                <option value="Gotas Óticas">Gotas Óticas</option>
+                <option value="Spray Nasal">Spray Nasal</option>
+                <option value="Inhalador / Aerosol">Inhalador / Aerosol</option>
+                <option value="Solución para Nebulizar">Solución para Nebulizar</option>
+              </optgroup>
+              <optgroup label="🩺 Rectales y Vaginales">
+                <option value="Supositorio">Supositorio</option>
+                <option value="Óvulo Vaginal">Óvulo Vaginal</option>
+                <option value="Crema Vaginal">Crema Vaginal</option>
+                <option value="Enema">Enema</option>
+              </optgroup>
+              <optgroup label="🛍️ Otros / Mercancía">
+                <option value="Unidad / Pieza">Unidad / Pieza</option>
+                <option value="Unidad">Unidad</option>
+                <option value="Frasco">Frasco</option>
+                <option value="Tubo">Tubo</option>
+                <option value="Caja / Estuche">Caja / Estuche</option>
+                <option value="Paquete / Rollo">Paquete / Rollo</option>
+              </optgroup>
+            </select>
+          </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">Concentración</label>
             <input id="edit-prod-conc" type="text" class="w-full px-2.5 py-2 rounded-xl border border-slate-300" />
           </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block font-bold text-slate-700 mb-1">Laboratorio</label>
             <input id="edit-prod-lab" type="text" class="w-full px-2.5 py-2 rounded-xl border border-slate-300" />
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Anaquel / Ubic.</label>
+            <label class="block font-bold text-slate-700 mb-1">Anaquel / Ubicación</label>
             <input id="edit-prod-shelf" type="text" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 font-mono" />
           </div>
         </div>
@@ -4325,12 +3914,12 @@
 
         <div class="p-3 rounded-2xl bg-teal-50 border border-teal-200 grid grid-cols-3 gap-2">
           <div>
-            <label class="block text-teal-900 font-bold">Unid/Blíster</label>
+            <label class="block text-teal-900 font-bold">Unid. por Blíster</label>
             <input id="edit-prod-u-blister" type="number" min="1" required class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold" />
           </div>
           <div>
-            <label class="block text-teal-900 font-bold">Blíst/Caja</label>
-            <input id="edit-prod-b-caja" type="number" min="1" required class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold" />
+            <label class="block text-teal-900 font-bold">Unid. por Caja</label>
+            <input id="edit-prod-u-caja" type="number" min="1" required class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-bold" />
           </div>
           <div>
             <label class="block text-teal-900 font-bold">Alerta Stock Bajo</label>
@@ -5204,7 +4793,7 @@
           </div>
         </div>
 
-        <!-- 2.5 PROTOCOLO INTERACTIVO DE TOMA ADECUADA (VERIFICACIÓN CLÍNICA FARMA-IA) -->
+        <!-- 2.5 PROTOCOLO INTERACTIVO DE TOMA ADECUADA -->
         <div class="p-3.5 rounded-2xl bg-gradient-to-r from-teal-50 via-emerald-50 to-sky-50 border border-teal-200 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
@@ -5320,21 +4909,6 @@
           </div>
         </div>
 
-        <!-- 3.5 PANEL DE EVALUACIÓN CLÍNICA INTERACTIVA EN TIEMPO REAL (FARMA-IA) -->
-        <div id="pc-interactive-ai-panel" class="p-3.5 rounded-2xl bg-slate-900 text-white border border-slate-700 space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-[11px] font-black uppercase tracking-wider text-teal-300 flex items-center gap-1.5">
-              <span>🤖</span> <span>Evaluación Interactiva (Presión Arterial y Azúcar)</span>
-            </span>
-            <button type="button" onclick="applyAiVitalRecommendationToNotes()" class="px-2.5 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 font-black text-[10px] transition cursor-pointer">
-              ✍️ Copiar Recomendación IA al Reporte Imprimible
-            </button>
-          </div>
-          <div id="pc-interactive-ai-body" class="text-[11px] text-slate-300 space-y-1.5">
-            Ingrese manualmente los valores de Presión Arterial (Sistólica/Diastólica) o Glicemia Capilar (mg/dL) arriba para ver en tiempo real el semáforo clínico, la Presión Arterial Media (PAM), HbA1c orientativa y las recomendaciones para el paciente.
-          </div>
-        </div>
-
         <!-- 4. Observaciones, Farmacéutico y Método de Pago -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
@@ -5423,224 +4997,8 @@
   </div>
 
 
-  <!-- =====================================================================
-       MODAL CENTRAL: ASISTENTE INTELIGENCIA ARTIFICIAL FARMA-IA (VENDEDORES)
-       ===================================================================== -->
-  <div id="modal-ai-assistant" class="fixed inset-0 z-[140] bg-slate-950/80 backdrop-blur-xs hidden items-center justify-center p-2 sm:p-4 overflow-y-auto">
-    <div class="w-full max-w-6xl bg-white rounded-3xl shadow-2xl overflow-hidden border border-indigo-200 my-4 flex flex-col max-h-[92vh]">
-      <!-- Header -->
-      <div class="p-4 sm:p-5 bg-gradient-to-r from-indigo-950 via-purple-900 to-slate-900 text-white flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
-        <div class="flex items-center gap-3">
-          <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 flex items-center justify-center text-2xl font-black shadow-lg">
-            🤖
-          </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-400 text-slate-950">COPILOTO FARMACÉUTICO EN VIVO</span>
-              <span class="text-xs text-indigo-200 font-semibold">Sincronizado con POS y App Clientes</span>
-            </div>
-            <h3 class="font-black text-base sm:text-lg">Soporte Clínico para Vendedores y Atención al Paciente</h3>
-          </div>
-        </div>
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="refreshAiAssistantHub()" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition cursor-pointer flex items-center gap-1">
-            <span>🔄</span> <span>Actualizar IA</span>
-          </button>
-          <button type="button" onclick="closeAiAssistantModal()" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-rose-600 text-white font-bold text-sm transition cursor-pointer flex items-center justify-center">✕</button>
-        </div>
-      </div>
-
-      <!-- Pestañas de Navegación del Asistente IA -->
-      <div class="bg-slate-100 px-3 sm:px-5 py-2.5 border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto flex-shrink-0 text-xs font-extrabold">
-        <button type="button" id="ai-tab-btn-principio_activo" onclick="switchAiAssistantTab('principio_activo')" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white shadow-xs transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
-          <span>🧬</span> <span>1. Sustitutos por Principio Activo</span>
-        </button>
-        <button type="button" id="ai-tab-btn-stock_top" onclick="switchAiAssistantTab('stock_top')" class="px-3.5 py-2 rounded-xl bg-white text-slate-700 hover:bg-slate-200 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
-          <span>📦</span> <span>2. Bajo Stock & Más Vendidos</span>
-          <span id="ai-badge-tab-stock" class="px-1.5 py-0.2 rounded-full bg-rose-100 text-rose-800 text-[10px]">0</span>
-        </button>
-        <button type="button" id="ai-tab-btn-cronicos_10d" onclick="switchAiAssistantTab('cronicos_10d')" class="px-3.5 py-2 rounded-xl bg-white text-slate-700 hover:bg-slate-200 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
-          <span>🗓️</span> <span>3. Recordatorio Crónicos (10 Días)</span>
-          <span id="ai-badge-tab-cronicos" class="px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-900 text-[10px]">0</span>
-        </button>
-        <button type="button" id="ai-tab-btn-kits_temporadas" onclick="switchAiAssistantTab('kits_temporadas')" class="px-3.5 py-2 rounded-xl bg-white text-slate-700 hover:bg-slate-200 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
-          <span>⚡</span> <span>4. Kits Médicos Multi-Dosis & Temporadas</span>
-        </button>
-        <button type="button" id="ai-tab-btn-guia_sistema" onclick="switchAiAssistantTab('guia_sistema')" class="px-3.5 py-2 rounded-xl bg-white text-slate-700 hover:bg-slate-200 transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
-          <span>🧭</span> <span>5. Guía de Uso del Sistema POS</span>
-        </button>
-      </div>
-
-      <!-- Cuerpo de Pestañas -->
-      <div class="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-slate-50/60">
-
-        <!-- PESTAÑA 1: SUGERENCIAS POR PRINCIPIO ACTIVO -->
-        <div id="ai-tab-view-principio_activo" class="space-y-4">
-          <div class="p-4 rounded-2xl bg-gradient-to-r from-indigo-50 via-purple-50 to-teal-50 border border-indigo-200 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h4 class="font-black text-indigo-950 text-sm">🧬 ¿Qué pidió el cliente que no hay o quieres buscar por Principio Activo?</h4>
-                <p class="text-xs text-slate-600">Escribe la marca comercial (ej. Panadol, Advil, Losec, Zentel, Tabcin, Cozaar, Glucophage), el principio activo o el síntoma y la IA te dirá qué ofrecer del stock actual.</p>
-              </div>
-            </div>
-            <form onsubmit="handleAiSubstituteSearchSubmit(event)" class="flex flex-col sm:flex-row gap-2">
-              <input
-                id="ai-sub-search-input"
-                type="text"
-                placeholder="Ej: Panadol, Advil, Zentel, Losec, Paracetamol, Albendazol, Gripe, Gastritis, Parásitos..."
-                class="flex-1 px-4 py-2.5 rounded-xl border-2 border-indigo-300 bg-white font-bold text-sm text-slate-900 focus:outline-none focus:border-indigo-600"
-              />
-              <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow cursor-pointer">
-                🔍 Consultar Principio Activo y Stock
-              </button>
-            </form>
-            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span class="font-bold text-slate-500">Consultas rápidas en mostrador:</span>
-              <button type="button" onclick="quickSearchAiSubstitute('Panadol')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 font-bold border border-indigo-200 cursor-pointer">💊 Panadol / Tylenol</button>
-              <button type="button" onclick="quickSearchAiSubstitute('Advil')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 font-bold border border-indigo-200 cursor-pointer">🔥 Advil / Motrin</button>
-              <button type="button" onclick="quickSearchAiSubstitute('Zentel')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 font-bold border border-indigo-200 cursor-pointer">🪱 Zentel / Parásitos</button>
-              <button type="button" onclick="quickSearchAiSubstitute('Losec')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 font-bold border border-indigo-200 cursor-pointer">🛡️ Losec / Gastritis</button>
-              <button type="button" onclick="quickSearchAiSubstitute('Tabcin')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 font-bold border border-indigo-200 cursor-pointer">🤧 Tabcin / Gripe</button>
-              <button type="button" onclick="quickSearchAiSubstitute('Cozaar')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 font-bold border border-indigo-200 cursor-pointer">❤️ Cozaar / Presión</button>
-              <button type="button" onclick="quickSearchAiSubstitute('Glucophage')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 font-bold border border-indigo-200 cursor-pointer">🩸 Glucophage / Azúcar</button>
-              <button type="button" onclick="quickSearchAiSubstitute('Pedialyte')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 font-bold border border-indigo-200 cursor-pointer">💧 Pedialyte / Suero</button>
-            </div>
-          </div>
-
-          <div id="ai-sub-results-container" class="space-y-3">
-            <!-- Resultados dinámicos -->
-          </div>
-        </div>
-
-        <!-- PESTAÑA 2: RECORDATORIOS BAJO STOCK & MÁS VENDIDOS -->
-        <div id="ai-tab-view-stock_top" class="hidden space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-3.5 rounded-2xl border border-slate-200">
-            <div>
-              <h4 class="font-black text-slate-900 text-sm">📦 Inteligencia de Abastecimiento: Bajo Stock y Medicamentos Más Vendidos</h4>
-              <p class="text-xs text-slate-500">La IA cruza tu stock actual, la velocidad de venta de los últimos 30 días y los retiros próximos de pacientes crónicos.</p>
-            </div>
-            <button type="button" onclick="printAiPurchaseOrderReport()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 font-black text-xs flex items-center gap-1.5 shadow cursor-pointer">
-              <span>🖨️</span> <span>Imprimir Orden de Compra Sugerida por IA</span>
-            </button>
-          </div>
-
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <!-- Columna Izquierda: Recordatorios de Bajo Stock -->
-            <div class="bg-white rounded-2xl border border-rose-200 p-4 space-y-3 shadow-2xs">
-              <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                <div class="flex items-center gap-2">
-                  <span class="text-lg">🚨</span>
-                  <div>
-                    <h5 class="font-black text-rose-900 text-xs uppercase">Recordatorios de Compra (Bajo Stock / Críticos)</h5>
-                    <p class="text-[11px] text-slate-500">Medicamentos en punto de reorden o comprometidos por crónicos</p>
-                  </div>
-                </div>
-              </div>
-              <div id="ai-low-stock-list" class="space-y-2.5 max-h-96 overflow-y-auto pr-1"></div>
-            </div>
-
-            <!-- Columna Derecha: Recomendaciones de los Más Vendidos para Comprar Más -->
-            <div class="bg-white rounded-2xl border border-emerald-200 p-4 space-y-3 shadow-2xs">
-              <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                <div class="flex items-center gap-2">
-                  <span class="text-lg">🔥</span>
-                  <div>
-                    <h5 class="font-black text-emerald-900 text-xs uppercase">Medicamentos que Más se Venden (Comprar Más)</h5>
-                    <p class="text-[11px] text-slate-500">Alta rotación y esenciales que no deben agotarse en mostrador</p>
-                  </div>
-                </div>
-              </div>
-              <div id="ai-top-sellers-list" class="space-y-2.5 max-h-96 overflow-y-auto pr-1"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- PESTAÑA 3: RECORDATORIO DE VENTAS DE MEDICAMENTOS CRÓNICOS (10 DÍAS DE ANTICIPACIÓN) -->
-        <div id="ai-tab-view-cronicos_10d" class="hidden space-y-4">
-          <div class="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
-              <span class="text-2xl">🗓️</span>
-              <div>
-                <h4 class="font-black text-amber-950 text-sm">Recordatorio de Ventas de Medicamentos Crónicos (10 Días de Anticipación)</h4>
-                <p class="text-xs text-amber-800">Pacientes cuya medicación continua se agota en 10 días o menos. La IA verifica automáticamente si hay stock suficiente para despacharles.</p>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <button type="button" onclick="closeAiAssistantModal(); switchSysTab('cronicos');" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs cursor-pointer shadow">
-                ➕ Registrar / Ver Todos los Crónicos
-              </button>
-            </div>
-          </div>
-          <div id="ai-chronic-10d-list" class="space-y-3"></div>
-        </div>
-
-        <!-- PESTAÑA 4: KITS MÉDICOS AUTOMÁTICOS MULTI-DOSIS & TEMPORADAS -->
-        <div id="ai-tab-view-kits_temporadas" class="hidden space-y-5">
-          <!-- Bloque Kits Médicos Multi-Dosis -->
-          <div class="bg-white rounded-2xl border border-indigo-200 p-4 space-y-3 shadow-2xs">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-900 uppercase">ARMADO AUTOMÁTICO BASADO EN LA MEDICINA</span>
-                <h4 class="font-black text-slate-900 text-sm mt-0.5">⚡ Kits Médicos Multi-Dosis (>1 Dosis: Gripe, Cuadro Parasitario, Gástrico, Fiebre y Cardio)</h4>
-                <p class="text-xs text-slate-500">Cada kit contiene múltiples dosis para el esquema terapéutico completo con tus medicamentos en inventario. El precio es la suma por unidad y la oferta la decide el vendedor.</p>
-              </div>
-              <button type="button" onclick="triggerRegenerateAiMedicalKits()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow cursor-pointer flex items-center gap-1.5">
-                <span>🤖</span> <span>Re-Generar Kits Médicos con IA Ahora</span>
-              </button>
-            </div>
-            <div id="ai-kits-multidose-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
-          </div>
-
-          <!-- Bloque Sugerencias de Medicamentos por Temporadas -->
-          <div class="bg-white rounded-2xl border border-teal-200 p-4 space-y-3 shadow-2xs">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-teal-100 text-teal-900 uppercase">INTELIGENCIA EPIDEMIOLÓGICA ESTACIONAL</span>
-                <h4 class="font-black text-slate-900 text-sm mt-0.5">🌤️ Sugerencias de Medicamentos por Temporada</h4>
-              </div>
-              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <button type="button" onclick="loadAiSeason('LLUVIAS_DENGUE')" class="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 font-extrabold border border-sky-200 cursor-pointer">🌧️ Lluvias y Dengue</button>
-                <button type="button" onclick="loadAiSeason('FRENTE_FRIO_GRIPE')" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-extrabold border border-indigo-200 cursor-pointer">🌬️ Frente Frío y Gripe</button>
-                <button type="button" onclick="loadAiSeason('CALOR_PARASITOS_GASTRICO')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 font-extrabold border border-amber-200 cursor-pointer">☀️ Calor, Parásitos y Gástrico</button>
-                <button type="button" onclick="loadAiSeason('CRONICOS_PREVENTIVO')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-900 font-extrabold border border-rose-200 cursor-pointer">❤️ Control Crónico</button>
-              </div>
-            </div>
-            <div id="ai-seasonal-container" class="space-y-3"></div>
-          </div>
-        </div>
-
-        <!-- PESTAÑA 5: ASISTENCIA EN EL USO DEL SISTEMA DE VENTA (COPILOTO POS) -->
-        <div id="ai-tab-view-guia_sistema" class="hidden space-y-4">
-            <div class="p-4 rounded-2xl bg-slate-900 text-white space-y-3">
-            <h4 class="font-black text-sm text-teal-300">🧭 Copiloto Interactivo de Asistencia en el Uso del Sistema de Venta</h4>
-            <p class="text-xs text-slate-300">Selecciona una tarea frecuente o escribe tu pregunta para recibir los pasos exactos y un botón directo a la función:</p>
-            <div class="flex flex-wrap gap-1.5 pt-1 text-[11px]">
-              <button type="button" onclick="askAiPosCopilot('¿Cómo realizar una venta rápida por unidad, blíster o caja?')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-teal-500 hover:text-slate-950 font-bold transition cursor-pointer">🛒 ¿Cómo vender en el POS?</button>
-              <button type="button" onclick="askAiPosCopilot('¿Cómo registrar e imprimir la toma de presión arterial y glicemia?')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-teal-500 hover:text-slate-950 font-bold transition cursor-pointer">🩺 ¿Cómo registrar Presión/Azúcar e Imprimir?</button>
-              <button type="button" onclick="askAiPosCopilot('¿Cómo despachar un Kit Médico y aplicar oferta del vendedor?')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-teal-500 hover:text-slate-950 font-bold transition cursor-pointer">⚡ ¿Cómo despachar Kits Médicos?</button>
-              <button type="button" onclick="askAiPosCopilot('¿Cómo gestionar pacientes crónicos y la alerta de 10 días?')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-teal-500 hover:text-slate-950 font-bold transition cursor-pointer">🗓️ ¿Cómo usar Crónicos 10 Días?</button>
-              <button type="button" onclick="askAiPosCopilot('¿Cómo subir medicamentos nuevos o reabastecer bajo stock?')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-teal-500 hover:text-slate-950 font-bold transition cursor-pointer">📦 ¿Cómo subir stock y lotes?</button>
-              <button type="button" onclick="askAiPosCopilot('¿Cómo vender a crédito o registrar abono de deudor?')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-teal-500 hover:text-slate-950 font-bold transition cursor-pointer">💳 ¿Cómo vender a Crédito / Fiado?</button>
-              <button type="button" onclick="askAiPosCopilot('¿Cómo facturar con Seguro Médico ARS o pedidos por WhatsApp?')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-teal-500 hover:text-slate-950 font-bold transition cursor-pointer">🛡️ ¿Cómo aplicar Seguro ARS y WhatsApp?</button>
-            </div>
-            <form onsubmit="handleAiCopilotFormSubmit(event)" class="flex gap-2 pt-2">
-              <input id="ai-copilot-question-input" type="text" placeholder="Escribe tu duda del sistema o de un medicamento (ej: ¿Cómo imprimo la toma de presión? o ¿Qué doy si piden Panadol?)..." class="flex-1 px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-600 text-white text-xs font-semibold focus:outline-none focus:border-teal-400" />
-              <button type="submit" class="px-5 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-black text-xs cursor-pointer">Preguntar a FarmaIA</button>
-            </form>
-          </div>
-          <div id="ai-copilot-answer-box" class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 text-xs">
-            <!-- Respuesta interactiva del Copiloto -->
-          </div>
-        </div>
-
-      </div>
-    </div>
-  </div>
-
-
-  
   <!-- ========================================================================= -->
-  <!-- MODAL POS: BANDEJA DE QUEJAS Y RECLAMOS DE CLIENTES CON IA -->
+  <!-- MODAL POS: BANDEJA DE QUEJAS Y RECLAMOS DE CLIENTES -->
   <!-- ========================================================================= -->
   <div id="pos-quejas-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
     <div class="bg-white w-full max-w-4xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
@@ -5653,12 +5011,12 @@
           <div>
             <div class="flex items-center gap-2">
               <span class="px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-black uppercase tracking-wider border border-rose-400/40">
-                AUDITORÍA Y MEJORA CONTINUA CON IA
+                ATENCIÓN AL CLIENTE Y MEJORA CONTINUA
               </span>
               <span id="pos-quejas-modal-count-badge" class="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold">0 Pendientes</span>
             </div>
-            <h3 class="text-lg sm:text-xl font-black tracking-tight text-white mt-1">Bandeja de Quejas y Sugerencias de Clientes (IA)</h3>
-            <p class="text-xs text-rose-200 font-medium">Revisión de reclamos formulados desde la App móvil y categorizados automáticamente</p>
+            <h3 class="text-lg sm:text-xl font-black tracking-tight text-white mt-1">Bandeja de Quejas y Sugerencias de Clientes</h3>
+            <p class="text-xs text-rose-200 font-medium">Revisión de reclamos y sugerencias enviados desde la App móvil</p>
           </div>
         </div>
         <button type="button" onclick="closePosQuejasModal()" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-base font-bold cursor-pointer transition">✕</button>
@@ -5684,110 +5042,8 @@
     </div>
   </div>
 
-
-<!-- ========================================================================= -->
   <!-- =========================================================================
-       MODAL 1: OCR DE RECETAS MÉDICAS CON VISIÓN IA (FARMAIA)
-       ========================================================================= -->
-  <div id="pos-receta-ocr-modal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm hidden flex items-center justify-center p-3 sm:p-5">
-    <div class="bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
-      <!-- Header -->
-      <div class="p-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between border-b border-indigo-900">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-2xl shadow-lg border border-blue-400/40">
-            📸
-          </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="text-xs font-black uppercase text-blue-300 tracking-wider">LECTURA DE RECETAS OCR</span>
-              <span class="text-[10px] bg-blue-500/20 text-blue-300 px-2.5 py-0.5 rounded-full border border-blue-400/40 font-extrabold">Transcripción Médica</span>
-            </div>
-            <h2 class="text-lg font-black text-white">Escanear Receta Médica y Validar Alergias</h2>
-          </div>
-        </div>
-        <button type="button" onclick="closePosRecetaOcrModal()" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center justify-center text-sm transition cursor-pointer">
-          ✕
-        </button>
-      </div>
-
-      <!-- Content -->
-      <div class="p-5 overflow-y-auto space-y-4 text-xs">
-        <!-- Subir imagen de Receta Médica -->
-        <div class="p-4 rounded-2xl bg-slate-50 border-2 border-dashed border-indigo-300 text-center space-y-3">
-          <p class="font-extrabold text-slate-800 text-sm">Carga la foto de la receta médica manuscrita para análisis con OCR e Inteligencia Artificial:</p>
-          <div class="pt-2 flex items-center justify-center gap-2">
-            <label class="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-extrabold cursor-pointer flex items-center gap-2">
-              <span>📁 Cargar Imagen Personalizada (JPG, PNG)</span>
-              <input type="file" id="pos-receta-file-input" accept="image/*" class="hidden" onchange="handleRecetaCustomFile(this)" />
-            </label>
-          </div>
-        </div>
-
-        <!-- Indicador de Carga / Escaneo -->
-        <div id="pos-ocr-loading" class="hidden p-6 rounded-2xl bg-indigo-950 text-white text-center space-y-2">
-          <div class="inline-block animate-spin text-3xl">⚙️</div>
-          <p class="font-black text-sm">Leyendo y transcribiendo la prescripción médica...</p>
-          <p class="text-xs text-indigo-300">Extrayendo principios activos, dosis, posología y cruzando con el catálogo de alergias.</p>
-        </div>
-
-        <!-- Resultados de la Transcripción -->
-        <div id="pos-ocr-results" class="hidden space-y-4">
-          <!-- Tarjeta de Datos del Médico y Paciente -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-indigo-50 border border-indigo-200">
-            <div>
-              <span class="text-[10px] uppercase font-black text-indigo-700 tracking-wider">MÉDICO PRESCRIPTOR:</span>
-              <p id="pos-ocr-doctor-name" class="font-extrabold text-slate-900 text-sm mt-0.5">Dr. Médico</p>
-              <p id="pos-ocr-doctor-info" class="text-slate-600 text-xs">Exeq: 0000 • Centro Médico</p>
-            </div>
-            <div>
-              <span class="text-[10px] uppercase font-black text-indigo-700 tracking-wider">PACIENTE & DIAGNÓSTICO:</span>
-              <p id="pos-ocr-patient-name" class="font-extrabold text-slate-900 text-sm mt-0.5">Paciente</p>
-              <p id="pos-ocr-diagnosis" class="text-slate-600 text-xs">Diagnóstico clínico</p>
-            </div>
-          </div>
-
-          <!-- Tabla de Medicamentos -->
-          <div class="rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-100 text-slate-700 font-black border-b border-slate-200">
-                <tr>
-                  <th class="p-3">Medicamento Prescrito</th>
-                  <th class="p-3">Posología</th>
-                  <th class="p-3">Precio y Stock</th>
-                  <th class="p-3 text-center">Estado Farmacológico</th>
-                  <th class="p-3 text-right">Acción</th>
-                </tr>
-              </thead>
-              <tbody id="pos-ocr-table-body" class="divide-y divide-slate-100">
-                <!-- Inyectado por JS -->
-              </tbody>
-            </table>
-          </div>
-
-          <!-- Resumen de Alerta de FarmaIA -->
-          <div id="pos-ocr-summary-card" class="p-3.5 rounded-2xl border text-xs flex items-center justify-between">
-            <div class="flex items-center gap-3">
-              <span id="pos-ocr-summary-icon" class="text-2xl">⚠️</span>
-              <p id="pos-ocr-summary-text" class="font-bold">Resumen de evaluación IA</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Footer -->
-      <div class="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
-        <button type="button" onclick="closePosRecetaOcrModal()" class="px-4 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer">
-          Cerrar
-        </button>
-        <button type="button" id="pos-ocr-btn-precargar" onclick="preloadOcrItemsToPosCart()" class="hidden px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs shadow-lg transition flex items-center gap-2 cursor-pointer">
-          <span>🛒 Precargar en Carrito POS</span>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- =========================================================================
-       MODAL 2: INTERCEPTOR DE BLOQUEO DE ALERGIA POR FARMAIA
+       MODAL: BLOQUEO DE SEGURIDAD POR ALERGIA FARMACOLÓGICA
        ========================================================================= -->
   <div id="pos-allergy-block-modal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm hidden flex items-center justify-center p-3 sm:p-5">
     <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border-4 border-rose-500 space-y-4 text-center">
@@ -5803,7 +5059,7 @@
       </div>
 
       <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-left text-xs space-y-2">
-        <p class="font-extrabold text-rose-950" id="pos-allergy-modal-patient-info">Paciente: Carlos Morales</p>
+        <p class="font-extrabold text-rose-950" id="pos-allergy-modal-patient-info">Paciente: —</p>
         <p class="text-slate-700" id="pos-allergy-modal-reason">
           El medicamento que intentas agregar contiene un principio activo incompatible con la alergia registrada del paciente.
         </p>
@@ -5887,7 +5143,7 @@
               <button type="button" onclick="toggleEditCajaFondoBox()" class="text-[10px] font-black text-amber-900 underline hover:text-amber-700 cursor-pointer">✏️ Editar</button>
             </div>
             <p id="caja-fondo-dop" class="text-base font-black text-amber-950">RD$ 3,000.00</p>
-            <p id="caja-fondo-usd" class="text-[10px] font-bold text-amber-700">+ $50.00 USD</p>
+            <p id="caja-fondo-usd" class="text-[10px] font-bold text-amber-700">+ $0.00 USD</p>
             <div id="caja-edit-fondo-box" class="hidden pt-2 border-t border-amber-200 space-y-1.5 text-[11px]">
               <div class="grid grid-cols-2 gap-1.5">
                 <div>
@@ -5922,8 +5178,8 @@
           </div>
           <div class="p-3.5 rounded-2xl bg-purple-50 border-2 border-purple-300">
             <span class="text-[10px] uppercase font-black text-purple-800 block">Esperado en Gaveta</span>
-            <p id="caja-total-esperado" class="text-base font-black text-purple-950 mt-1">RD$ 6,000.00</p>
-            <p class="text-[10px] text-purple-700 font-bold">Efectivo + Fondo</p>
+            <p id="caja-total-esperado" class="text-base font-black text-purple-950 mt-1">RD$ 3,000.00</p>
+            <p id="caja-esperado-formula" class="text-[10px] text-purple-700 font-bold">Fondo + Efectivo − Gastos</p>
           </div>
         </div>
 
@@ -6185,7 +5441,7 @@
   </div>
 
   <!-- =========================================================================
-       MODAL: ASISTENTE DE REABASTECIMIENTO A DROGUERÍAS (IA)
+       MODAL: REABASTECIMIENTO Y PEDIDOS A DROGUERÍAS
        ========================================================================= -->
   <div id="pos-restock-modal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm hidden flex items-center justify-center p-2 sm:p-4">
     <div class="bg-white rounded-3xl max-w-5xl w-full max-h-[94vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
@@ -6197,10 +5453,10 @@
           </div>
           <div>
             <div class="flex items-center gap-2">
-              <span class="text-xs font-black uppercase text-purple-300 tracking-wider">INTELIGENCIA DE COMPRAS</span>
-              <span class="text-[10px] bg-purple-500/30 text-purple-200 px-2.5 py-0.5 rounded-full border border-purple-400/40 font-extrabold">FarmaIA Copiloto</span>
+              <span class="text-xs font-black uppercase text-purple-300 tracking-wider">GESTIÓN DE COMPRAS</span>
+              <span class="text-[10px] bg-purple-500/30 text-purple-200 px-2.5 py-0.5 rounded-full border border-purple-400/40 font-extrabold">Control de Stock</span>
             </div>
-            <h2 class="text-lg font-black text-white">Asistente de Reabastecimiento a Droguerías</h2>
+            <h2 class="text-lg font-black text-white">Pedidos y Reabastecimiento a Droguerías</h2>
           </div>
         </div>
         <button type="button" onclick="closePosRestockModal()" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center justify-center text-sm transition cursor-pointer">
@@ -6968,10 +6224,9 @@
     </div>
   </div>
 
-  <script src="/sistema_farmacia.js?v=3"></script>
+  <script src="/sistema_farmacia.js?v=25"></script>
   <script src="/keep_alive_render.js"></script>
-  <script src="/farma_invoice_scanner.js"></script>
-  <script src="/farma_backup.js?v=2"></script>
+  <script src="/farma_backup.js?v=3"></script>
   <!-- MODAL: COMPARTIR LINK DIRECTO Y CÓDIGO QR DE LA FARMACIA -->
   <div id="pharmacy-share-qr-modal" class="fixed inset-0 z-[110] bg-slate-950/80 backdrop-blur-xs hidden items-center justify-center p-4">
     <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">

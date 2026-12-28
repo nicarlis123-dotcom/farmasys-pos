@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: farmasys-pos
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python backend/server.py
+    healthCheckPath: /ping
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"

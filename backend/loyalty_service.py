@@ -243,3 +243,125 @@ def redeem_points(
         "remaining_balance": new_balance,
         "expires_at": member["expires_at"],
     }
+
+
+def list_all_members_merged(
+    tenant_conn: sqlite3.Connection,
+    master_conn: Optional[sqlite3.Connection] = None,
+) -> list:
+    """
+    Lista todos los inscritos del plan único Familia Davalsi combinando:
+    - Todos los pacientes registrados en la App (pacientes_usuarios en master_conn)
+    - Todos los miembros con puntos en loyalty_familia_davalsi (tenant_conn)
+    Todo paciente registrado en la App queda inscrito automáticamente en Familia Davalsi.
+    """
+    ensure_loyalty_table(tenant_conn)
+    default_expiry = get_year_end_expiry()
+
+    loyalty_rows = tenant_conn.execute(
+        """
+        SELECT patient_phone, patient_cedula, patient_name, plan_name,
+               points_balance, expires_at, enrolled_at
+        FROM loyalty_familia_davalsi
+        ORDER BY points_balance DESC, id DESC
+        """
+    ).fetchall()
+
+    by_key: Dict[str, Dict[str, Any]] = {}
+    ordered: list = []
+
+    def _make_key(ced: str, tel: str) -> str:
+        c = _digits_only(ced)
+        t = _digits_only(tel)
+        if c:
+            return f"C:{c}"
+        if t:
+            return f"T:{t[-10:] if len(t) >= 10 else t}"
+        return ""
+
+    if master_conn is not None:
+        try:
+            pac_rows = master_conn.execute(
+                """
+                SELECT id, nombre_completo, telefono, cedula, email, direccion_frecuente, fecha_registro
+                FROM pacientes_usuarios
+                WHERE activo = 1
+                ORDER BY id DESC
+                """
+            ).fetchall()
+            for r in pac_rows:
+                nom = str(r[1] or "").strip()
+                tel = _digits_only(r[2] or "")
+                ced = _digits_only(r[3] or "")
+                em = str(r[4] or "").strip().lower()
+                direc = str(r[5] or "").strip()
+                freg = str(r[6] or "").strip()
+                k = _make_key(ced, tel)
+                if not k:
+                    continue
+                item = {
+                    "patient_name": nom,
+                    "patient_phone": tel,
+                    "patient_cedula": ced,
+                    "patient_email": em,
+                    "patient_address": direc,
+                    "plan_name": PLAN_NAME,
+                    "points_balance": 0,
+                    "points_value_rd": 0.0,
+                    "expires_at": default_expiry,
+                    "enrolled_at": freg,
+                    "source": "App Pacientes",
+                }
+                by_key[k] = item
+                if tel:
+                    by_key[f"T:{tel[-10:] if len(tel) >= 10 else tel}"] = item
+                if ced:
+                    by_key[f"C:{ced}"] = item
+                ordered.append(item)
+        except Exception:
+            pass
+
+    for lr in loyalty_rows:
+        tel = _digits_only(lr[0] or "")
+        ced = _digits_only(lr[1] or "")
+        nom = str(lr[2] or "").strip()
+        pts = int(lr[4] or 0)
+        exp = str(lr[5] or default_expiry)
+        enr = str(lr[6] or "")
+        existing = (
+            (by_key.get(f"C:{ced}") if ced else None)
+            or (by_key.get(f"T:{tel[-10:] if len(tel) >= 10 else tel}") if tel else None)
+        )
+        if existing:
+            existing["points_balance"] = max(existing["points_balance"], pts)
+            existing["points_value_rd"] = round(float(existing["points_balance"]), 2)
+            existing["expires_at"] = exp or default_expiry
+            if nom and not existing["patient_name"]:
+                existing["patient_name"] = nom
+            if ced and not existing["patient_cedula"]:
+                existing["patient_cedula"] = ced
+            if tel and not existing["patient_phone"]:
+                existing["patient_phone"] = tel
+        else:
+            k = _make_key(ced, tel)
+            if not k:
+                continue
+            item = {
+                "patient_name": nom or "Cliente Familia Davalsi",
+                "patient_phone": tel,
+                "patient_cedula": ced,
+                "patient_email": "",
+                "patient_address": "",
+                "plan_name": PLAN_NAME,
+                "points_balance": pts,
+                "points_value_rd": round(float(pts), 2),
+                "expires_at": exp or default_expiry,
+                "enrolled_at": enr,
+                "source": "Mostrador POS",
+            }
+            by_key[k] = item
+            ordered.append(item)
+
+    ordered.sort(key=lambda x: (-int(x.get("points_balance") or 0), str(x.get("patient_name") or "").lower()))
+    return ordered
+

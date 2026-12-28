@@ -43,12 +43,11 @@ os.makedirs(UPLOADS_DIR, exist_ok=True)
 sys.path.insert(0, BASE_DIR)
 
 from database import DatabaseManager
+import email_service
+email_service.load_dotenv_file(os.path.join(PROJECT_ROOT, ".env"))
+email_service.load_dotenv_file(os.path.join(BASE_DIR, ".env"))
 from inventory_engine import InventoryMathEngine
 from whatsapp_service import WhatsAppBusinessService
-from ai_assistant import PharmacyAIAssistant
-from pos_guide_service import pos_guide_hub
-import farmabot_rd
-from farma_brain import farma_brain
 
 
 import hmac
@@ -118,11 +117,8 @@ class SimpleJWT:
         return payload
 
 
-# [Farma Desactivada]: Asistente virtual y WebSockets 8085/8765 deshabilitados por solicitud del usuario.
-
 db = DatabaseManager(DB_PATH)
 whatsapp_engine = WhatsAppBusinessService(db)
-ai_engine = PharmacyAIAssistant(db)
 
 def safe_farmacia_id(body: dict, default: int = 1) -> int:
     val = body.get("farmacia_id")
@@ -133,45 +129,6 @@ def safe_farmacia_id(body: dict, default: int = 1) -> int:
         return res if res > 0 else default
     except (ValueError, TypeError):
         return default
-try:
-    ai_engine.generate_ai_medical_kits(farmacia_id=1)
-except Exception:
-    pass
-
-SAMPLE_PRESCRIPTION_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="650" height="820" viewBox="0 0 650 820">
-  <rect width="650" height="820" fill="#f8fafc"/>
-  <rect x="25" y="25" width="600" height="770" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
-  <rect x="25" y="25" width="600" height="115" rx="12" fill="#0f766e"/>
-  <text x="55" y="68" font-family="Arial, sans-serif" font-size="22" font-weight="bold" fill="#ffffff">CENTRO MÉDICO DOMINICANO — SANTO DOMINGO</text>
-  <text x="55" y="96" font-family="Arial, sans-serif" font-size="14" fill="#ccfbf1">Dr. Alejandro Méndez Rosario • Exequátur #482-19 • Medicina Interna &amp; Infectología</text>
-  <text x="55" y="120" font-family="Arial, sans-serif" font-size="12" fill="#99f6e4">Av. Abraham Lincoln #405, Piantini • Tel: (809) 555-8490 • RNC: 1-01-88421-9</text>
-
-  <line x1="55" y1="205" x2="595" y2="205" stroke="#e2e8f0" stroke-width="2"/>
-  <text x="55" y="175" font-family="Arial, sans-serif" font-size="15" font-weight="bold" fill="#1e293b">PACIENTE: María Fernanda Almonte</text>
-  <text x="410" y="175" font-family="Arial, sans-serif" font-size="14" fill="#475569">FECHA: 22/10/2026</text>
-  <text x="55" y="196" font-family="Arial, sans-serif" font-size="13" fill="#64748b">Cédula: 001-1849201-7 • Edad: 34 años • ARS: Humano Primera</text>
-
-  <text x="55" y="260" font-family="Georgia, serif" font-size="38" font-weight="bold" fill="#0f766e">Rx.</text>
-
-  <rect x="55" y="285" width="540" height="190" rx="10" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.5"/>
-  <text x="75" y="325" font-family="Courier New, monospace" font-size="18" font-weight="bold" fill="#0f172a">1) Amoxil / Amoxicilina + Ác. Clavulánico 875/125 mg</text>
-  <text x="75" y="360" font-family="Arial, sans-serif" font-size="15" fill="#334155">• Presentación: 1 Caja (14 Comprimidos recubiertos)</text>
-  <text x="75" y="390" font-family="Arial, sans-serif" font-size="15" fill="#334155">• Posología: Tomar 1 comprimido vía oral cada 12 horas por 7 días.</text>
-  <text x="75" y="425" font-family="Arial, sans-serif" font-size="14" font-style="italic" fill="#0f766e">Diagnóstico CIE-10: J02.9 Faringoamigdalitis Bacteriana Aguda</text>
-
-  <circle cx="480" cy="610" r="64" fill="none" stroke="#1d4ed8" stroke-width="2.5" stroke-dasharray="6,3" opacity="0.75"/>
-  <text x="480" y="598" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#1d4ed8">DR. ALEJANDRO MÉNDEZ</text>
-  <text x="480" y="615" text-anchor="middle" font-family="Arial, sans-serif" font-size="10" fill="#1d4ed8">EXEQUÁTUR 482-19</text>
-  <text x="480" y="632" text-anchor="middle" font-family="Arial, sans-serif" font-size="10" font-weight="bold" fill="#1d4ed8">COLEGIADO CMD</text>
-
-  <path d="M 100 630 Q 145 575 180 625 T 260 595 T 320 620" fill="none" stroke="#0f172a" stroke-width="3"/>
-  <line x1="80" y1="650" x2="350" y2="650" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="215" y="672" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" fill="#475569">Firma y Sello del Médico Tratante</text>
-
-  <rect x="55" y="715" width="540" height="50" rx="8" fill="#fef3c7" stroke="#f59e0b"/>
-  <text x="325" y="745" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" font-weight="bold" fill="#92400e">RECETA MÉDICA VÁLIDA PARA DISPENSACIÓN EN FARMACIA DAVALSI RD</text>
-</svg>"""
-
 
 class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
@@ -441,20 +398,6 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
-            if path == "/api/sample-prescription.svg":
-                svg_bytes = SAMPLE_PRESCRIPTION_SVG.encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
-                self.send_header("Content-Length", str(len(svg_bytes)))
-                self.end_headers()
-                self.wfile.write(svg_bytes)
-                return
-
-            if path == "/api/patient/demo-credentials":
-                creds = db.get_patient_demo_credentials()
-                self._send_json(200, {"ok": True, "credentials": creds})
-                return
-
             if path == "/api/inventory/audit-logs":
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 audits = db.list_inventory_correction_audits(farmacia_id=farmacia_id)
@@ -514,6 +457,56 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 with db._get_connection(farmacia_id) as conn:
                     balance = accounting_service.get_trial_balance(conn)
                 self._send_json(200, {"ok": True, "trial_balance": balance})
+                return
+
+            if path == "/api/inventory/lots":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                pid_raw = query.get("producto_id", ["0"])[0]
+                pid = int(pid_raw) if str(pid_raw).isdigit() else 0
+                lots = []
+                try:
+                    with db._get_connection(farmacia_id) as conn:
+                        if pid > 0:
+                            rows = conn.execute(
+                                """
+                                SELECT id, producto_id, numero_lote, fecha_vencimiento, cantidad_disponible
+                                FROM lotes_inventario
+                                WHERE farmacia_id = ? AND producto_id = ? AND cantidad_disponible > 0
+                                ORDER BY fecha_vencimiento ASC, id ASC
+                                """,
+                                (farmacia_id, pid),
+                            ).fetchall()
+                        else:
+                            rows = conn.execute(
+                                """
+                                SELECT id, producto_id, numero_lote, fecha_vencimiento, cantidad_disponible
+                                FROM lotes_inventario
+                                WHERE farmacia_id = ? AND cantidad_disponible > 0
+                                ORDER BY fecha_vencimiento ASC, id ASC
+                                """,
+                                (farmacia_id,),
+                            ).fetchall()
+                        lots = [dict(r) for r in rows]
+                except Exception:
+                    lots = []
+                self._send_json(200, {"ok": True, "lots": lots})
+                return
+
+            if path == "/api/loyalty/familia-davalsi/members":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                import loyalty_service
+                with db._get_connection(farmacia_id) as tconn, db._get_connection() as mconn:
+                    members = loyalty_service.list_all_members_merged(tconn, mconn)
+                self._send_json(200, {
+                    "ok": True,
+                    "plan_name": loyalty_service.PLAN_NAME,
+                    "expires_at": loyalty_service.get_year_end_expiry(),
+                    "members": members,
+                })
                 return
 
             if path == "/api/loyalty/familia-davalsi":
@@ -684,57 +677,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 only_active = query.get("only_active", ["0"])[0] in ("1", "true", "True")
                 kits = db.list_promotional_kits(farmacia_id=farmacia_id, only_active=only_active)
-                if not kits:
-                    kits = ai_engine.generate_ai_medical_kits(farmacia_id=farmacia_id)
                 self._send_json(200, {"ok": True, "kits": kits})
-                return
-
-            if path == "/api/ai/hub":
-                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
-                try:
-                    hub = ai_engine.get_full_ai_hub_overview(farmacia_id=farmacia_id)
-                except Exception:
-                    hub = {"ok": True, "low_stock": [], "top_sellers": [], "chronic_10d": [], "kits": []}
-                self._send_json(200, hub)
-                return
-
-            if path == "/api/pos/guide/status":
-                self._send_json(200, pos_guide_hub.get_status())
-                return
-
-            if path == "/api/pos/guide/scenarios":
-                self._send_json(200, {"ok": True, "scenarios": list(pos_guide_hub.scenarios.values())})
-                return
-
-            if path == "/api/ai/suggest-active-ingredient":
-                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
-                q = query.get("q", [""])[0]
-                prod_id_raw = query.get("producto_id", [None])[0]
-                prod_id = int(prod_id_raw) if prod_id_raw and str(prod_id_raw).isdigit() else None
-                res = ai_engine.suggest_by_active_ingredient(farmacia_id=farmacia_id, query=q, producto_id=prod_id)
-                self._send_json(200, res)
-                return
-
-            if path == "/api/ai/stock-and-top-sellers":
-                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
-                res = ai_engine.get_stock_and_top_sellers_intelligence(farmacia_id=farmacia_id)
-                self._send_json(200, res)
-                return
-
-            if path == "/api/ai/chronic-10d-reminders":
-                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
-                telefono = query.get("telefono", [None])[0]
-                days_ahead_raw = query.get("days_ahead", ["10"])[0]
-                days_ahead = int(days_ahead_raw) if str(days_ahead_raw).isdigit() else 10
-                res = ai_engine.get_chronic_10day_reminders(farmacia_id=farmacia_id, telefono=telefono, days_ahead=days_ahead)
-                self._send_json(200, res)
-                return
-
-            if path == "/api/ai/seasonal":
-                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
-                season_key = query.get("season", [None])[0]
-                res = ai_engine.get_seasonal_recommendations(farmacia_id=farmacia_id, season_key=season_key)
-                self._send_json(200, res)
                 return
 
             if path == "/api/pharmaceutical-care":
@@ -779,24 +722,6 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 cajero = query.get("cajero", ["Cajero Davalsi"])[0]
                 res = db.get_caja_shift_summary(farmacia_id=farmacia_id, cajero=cajero)
-                self._send_json(200, res)
-                return
-
-            if path == "/api/farmabot/consultar":
-                pregunta = query.get("pregunta", [""])[0].strip()
-                res = farmabot_rd.procesar_consulta(pregunta)
-                try:
-                    servidor_asistente_ws.broadcast_farmabot(res)
-                except Exception:
-                    pass
-                self._send_json(200, res)
-                return
-
-            if path == "/api/pos/cross-selling":
-                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
-                pid = query.get("producto_id", [None])[0]
-                cart_items = [{"producto_id": int(pid)}] if pid else []
-                res = ai_engine.get_clinical_cross_selling(farmacia_id=farmacia_id, cart_items=cart_items)
                 self._send_json(200, res)
                 return
 
@@ -868,12 +793,6 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 items = db.list_unmet_demand(farmacia_id=farmacia_id)
                 self._send_json(200, {"ok": True, "items": items, "total_faltantes": len(items)})
-                return
-
-            if path == "/api/farma/voice/profiles":
-                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
-                profiles = db.list_voice_profiles(farmacia_id=farmacia_id)
-                self._send_json(200, {"ok": True, "profiles": profiles, "max_voces": 5})
                 return
 
             if path == "/api/delivery/pedidos-pendientes":
@@ -1110,6 +1029,57 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         try:
+            if path == "/api/backup/restore":
+                existing_pharmacies = db.list_public_pharmacies()
+                if existing_pharmacies:
+                    current_user = self._get_authenticated_user()
+                    if (
+                        not current_user
+                        or current_user.get("read_only")
+                        or current_user.get("role") not in ("ROL_ADMIN_CAJA", "ADMIN", "SUPERADMIN")
+                    ):
+                        self._send_json(
+                            401,
+                            {
+                                "ok": False,
+                                "error": "Inicie sesión como administrador de la farmacia para restaurar un respaldo sobre datos existentes.",
+                            },
+                        )
+                        return
+                    staff_role = str(current_user.get("staff_role") or "ADMINISTRADOR").upper()
+                    if staff_role not in ("ADMINISTRADOR", "ADMIN", "SUPERADMIN", "DUENO", "DUEÑO"):
+                        self._send_json(
+                            403,
+                            {"ok": False, "error": "Solo un usuario Administrador puede restaurar respaldos."},
+                        )
+                        return
+
+                content_len = int(self.headers.get("Content-Length", "0") or "0")
+                if content_len <= 0:
+                    self._send_json(400, {"ok": False, "error": "No se recibió ningún archivo de respaldo."})
+                    return
+                if content_len > 85 * 1024 * 1024:
+                    self._send_json(413, {"ok": False, "error": "El respaldo excede el límite máximo permitido (80 MB)."})
+                    return
+
+                raw_payload = self.rfile.read(content_len)
+                ctype = str(self.headers.get("Content-Type", "")).lower()
+                if "application/json" in ctype:
+                    jbody = json.loads(raw_payload.decode("utf-8"))
+                    b64_str = str(jbody.get("zip_base64") or "").strip()
+                    if "," in b64_str:
+                        b64_str = b64_str.split(",", 1)[1]
+                    zip_bytes = base64.b64decode(b64_str)
+                else:
+                    zip_bytes = raw_payload
+
+                try:
+                    res = db.restore_backup_zip(zip_bytes)
+                    self._send_json(200, res)
+                except ValueError as ve:
+                    self._send_json(400, {"ok": False, "error": str(ve)})
+                return
+
             body = self._read_json_body()
 
             if path == "/api/pos/holds":
@@ -1216,39 +1186,6 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                     )
                     conn.commit()
                 self._send_json(201, {"ok": True, "entry": entry})
-                return
-
-            if path == "/api/pos/guide/start":
-                scen_id = body.get("scenario_id", "venta_rapida")
-                res = pos_guide_hub.start_scenario(scen_id)
-                self._send_json(200, res)
-                return
-
-            if path == "/api/pos/guide/next":
-                res = pos_guide_hub.next_step()
-                self._send_json(200, res)
-                return
-
-            if path == "/api/pos/guide/prev":
-                res = pos_guide_hub.prev_step()
-                self._send_json(200, res)
-                return
-
-            if path == "/api/pos/guide/stop":
-                res = pos_guide_hub.stop_guide()
-                self._send_json(200, res)
-                return
-
-            if path == "/api/pos/guide/custom-step":
-                res = pos_guide_hub.send_custom_step(
-                    target_selector=body.get("target_selector", "#pos-search-input"),
-                    mensaje=body.get("mensaje", "Indicación del sistema"),
-                    robot_pose=body.get("robot_pose", "apuntando"),
-                    titulo=body.get("titulo", "Paso de Guía"),
-                    target_name=body.get("target_name", "Control Objetivo"),
-                    robot_dialogo=body.get("robot_dialogo")
-                )
-                self._send_json(200, res)
                 return
 
             if path == "/api/auth/login":
@@ -1370,6 +1307,53 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if path == "/api/patient/auth/verify-session":
+                pid = body.get("id")
+                tel = str(body.get("telefono", "")).strip()
+                em = str(body.get("email", "")).strip()
+                valid = db.patient_account_exists(patient_id=pid, telefono=tel, email=em)
+                self._send_json(200, {"ok": True, "valid": valid})
+                return
+
+            if path == "/api/patient/account/update":
+                current_user = self._get_authenticated_user()
+                if not current_user or str(current_user.get("role", current_user.get("rol", ""))) != "ROL_PACIENTE_APP":
+                    self._send_json(401, {"ok": False, "error": "Debes iniciar sesión en tu cuenta para realizar cambios."})
+                    return
+                pac_id = int(current_user.get("user_id") or current_user.get("id") or current_user.get("paciente_id") or 0)
+                jwt_tel = str(current_user.get("telefono") or "")
+                updated = db.update_patient_account(pac_id, body, jwt_telefono=jwt_tel)
+                new_id = int(updated.get("id") or pac_id)
+                jwt_payload = {
+                    "sub": str(new_id),
+                    "user_id": new_id,
+                    "paciente_id": new_id,
+                    "id": new_id,
+                    "telefono": updated.get("telefono", ""),
+                    "role": "ROL_PACIENTE_APP",
+                    "rol": "ROL_PACIENTE_APP",
+                }
+                new_token = SimpleJWT.encode(jwt_payload, expires_in=86400 * 7)
+                self._send_json(200, {
+                    "ok": True,
+                    "token": new_token,
+                    "patient": updated,
+                    "message": "Datos de tu cuenta actualizados correctamente.",
+                })
+                return
+
+            if path == "/api/patient/account/delete":
+                current_user = self._get_authenticated_user()
+                if not current_user or str(current_user.get("role", current_user.get("rol", ""))) != "ROL_PACIENTE_APP":
+                    self._send_json(401, {"ok": False, "error": "Debes iniciar sesión en tu cuenta para eliminarla."})
+                    return
+                pac_id = int(current_user.get("user_id") or current_user.get("id") or current_user.get("paciente_id") or 0)
+                jwt_tel = str(current_user.get("telefono") or "")
+                clave_actual = str(body.get("clave_actual", "") or "")
+                res = db.delete_own_patient_account(pac_id, clave_actual, jwt_telefono=jwt_tel)
+                self._send_json(200, res)
+                return
+
             if path == "/api/patient/auth/forgot-password":
                 email = str(body.get("email", "")).strip()
                 res = db.request_patient_password_reset(email)
@@ -1472,7 +1456,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/staff":
                 farmacia_id = safe_farmacia_id(body, 1)
-                if not self._require_pharmacy_auth(farmacia_id):
+                if not self._require_admin_role(farmacia_id):
                     return
                 new_seller = db.create_seller(farmacia_id, body)
                 self._send_json(201, {"ok": True, "seller": new_seller})
@@ -1480,7 +1464,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/accounts/delete":
                 farmacia_id = safe_farmacia_id(body, 1)
-                if not self._require_pharmacy_auth(farmacia_id):
+                if not self._require_admin_role(farmacia_id):
                     return
                 tipo = str(body.get("tipo", "staff")).strip()
                 account_id = body.get("account_id")
@@ -1488,9 +1472,21 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "message": f"Cuenta {tipo} eliminada correctamente."})
                 return
 
+            if path == "/api/accounts/purge-patients":
+                farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_admin_role(farmacia_id):
+                    return
+                res = db.purge_all_patient_accounts()
+                self._send_json(200, {
+                    "ok": True,
+                    "deleted": res.get("deleted", {}),
+                    "message": "Todas las cuentas de pacientes/clientes han sido eliminadas permanentemente.",
+                })
+                return
+
             if path == "/api/staff/delete":
                 farmacia_id = safe_farmacia_id(body, 1)
-                if not self._require_pharmacy_auth(farmacia_id):
+                if not self._require_admin_role(farmacia_id):
                     return
                 staff_id = int(body.get("staff_id", 0))
                 db.delete_seller(farmacia_id, staff_id)
@@ -1556,14 +1552,25 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/app/quejas":
                 farmacia_id = safe_farmacia_id(body, 1)
-                cliente_nombre = str(body.get("cliente_nombre", ""))
-                cliente_telefono = str(body.get("cliente_telefono", ""))
-                mensaje = str(body.get("mensaje", ""))
-                result = ai_engine.process_customer_complaint(
+                cliente_nombre = str(body.get("cliente_nombre", "")).strip() or "Cliente de App"
+                cliente_telefono = str(body.get("cliente_telefono", "")).strip()
+                mensaje = str(body.get("mensaje", "")).strip()
+                if not mensaje:
+                    self._send_json(400, {"ok": False, "error": "Por favor escribe tu queja o sugerencia."})
+                    return
+                result = db.create_customer_complaint(
                     farmacia_id=farmacia_id,
-                    cliente_nombre=cliente_nombre,
-                    cliente_telefono=cliente_telefono,
-                    mensaje=mensaje
+                    data={
+                        "cliente_nombre": cliente_nombre,
+                        "cliente_telefono": cliente_telefono,
+                        "tipo": str(body.get("tipo", "QUEJA")).upper(),
+                        "area": str(body.get("area", "ATENCION AL CLIENTE")).upper(),
+                        "gravedad": str(body.get("gravedad", "MODERADA")).upper(),
+                        "mensaje_original": mensaje,
+                        "resumen_ia": mensaje[:150],
+                        "sentimiento": "NEUTRO",
+                        "estado": "PENDIENTE",
+                    },
                 )
                 self._send_json(200, {"ok": True, "queja": result})
                 return
@@ -1603,18 +1610,6 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, res)
                 return
 
-            if path == "/api/receta/ocr-procesar":
-                farmacia_id = safe_farmacia_id(body, 1)
-                img_data = str(body.get("image_data", "")).strip()
-                cedula = str(body.get("patient_cedula", "")).strip()
-                ocr_result = ai_engine.process_prescription_ocr(
-                    image_data=img_data,
-                    patient_cedula=cedula,
-                    farmacia_id=farmacia_id
-                )
-                self._send_json(200, ocr_result)
-                return
-
             if path == "/api/pos/caja/salida":
                 farmacia_id = safe_farmacia_id(body, 1)
                 concepto = str(body.get("concepto", "")).strip()
@@ -1645,9 +1640,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/pos/caja/corte":
                 farmacia_id = safe_farmacia_id(body, 1)
-                actor_role = str(body.get("actor_role", "")).upper()
-                if actor_role in ("CAJERO", "VENDEDOR", "REGENTE", "REGENTE_FARMACEUTICO"):
-                    self._send_json(403, {"ok": False, "error": "Acceso denegado: El Arqueo y Cierre de Caja (Corte X y Z) es exclusivo del Administrador."})
+                if not self._require_pharmacy_auth(farmacia_id):
                     return
                 res = db.create_caja_arqueo_corte(farmacia_id=farmacia_id, data=body)
                 self._send_json(200, res)
@@ -1721,33 +1714,6 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, res)
                 return
 
-            if path == "/api/farmabot/consultar":
-                pregunta = str(body.get("pregunta", "")).strip()
-                res = farmabot_rd.procesar_consulta(pregunta)
-                try:
-                    servidor_asistente_ws.broadcast_farmabot(res)
-                except Exception:
-                    pass
-                self._send_json(200, res)
-                return
-
-            if path == "/api/pos/cross-selling":
-                farmacia_id = safe_farmacia_id(body, 1)
-                cart_items = body.get("cart_items", [])
-                res = ai_engine.get_clinical_cross_selling(farmacia_id=farmacia_id, cart_items=cart_items)
-                if res.get("has_suggestions") and pos_guide_hub:
-                    try:
-                        pos_guide_hub.send_custom_step(
-                            target_selector="#pos-cross-selling-container",
-                            mensaje=res.get("copilot_dialogue", "Sugerencia clínica de venta cruzada"),
-                            robot_pose=res.get("robot_pose", "atencion"),
-                            titulo=f"FarmaIA 3D: {res.get('cart_trigger', 'Venta Cruzada')}"
-                        )
-                    except Exception:
-                        pass
-                self._send_json(200, res)
-                return
-
             if path == "/api/pos/reabastecimiento/exportar-csv":
                 farmacia_id = safe_farmacia_id(body, 1)
                 items = body.get("items", [])
@@ -1764,78 +1730,18 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(csv_bytes)
                 return
 
-            if path == "/api/farma/invoice/extract":
-                farmacia_id = safe_farmacia_id(body, 1)
-                data_url = str(body.get("file_data_url") or body.get("image_data_url") or "").strip()
-                raw_text = str(body.get("raw_text") or "").strip()
-                mime_type = str(body.get("mime_type") or "image/jpeg").strip()
-
-                file_bytes = None
-                if data_url:
-                    if "," in data_url:
-                        header, b64_part = data_url.split(",", 1)
-                        if "application/pdf" in header:
-                            mime_type = "application/pdf"
-                        elif "image/png" in header:
-                            mime_type = "image/png"
-                        elif "image/webp" in header:
-                            mime_type = "image/webp"
-                    else:
-                        b64_part = data_url
-                    try:
-                        file_bytes = base64.b64decode(b64_part)
-                    except Exception:
-                        file_bytes = None
-
-                catalog = db.list_products(farmacia_id=farmacia_id)
-                res = farma_brain.extract_supplier_invoice_multimodal(
-                    file_bytes=file_bytes,
-                    mime_type=mime_type,
-                    raw_text_hint=raw_text,
-                    existing_catalog=catalog
-                )
-                self._send_json(200, res)
-                return
-
-            if path == "/api/farma/invoice/commit":
-                farmacia_id = safe_farmacia_id(body, 1)
-                try:
-                    res = db.commit_supplier_invoice_bulk(body, farmacia_id=farmacia_id)
-                    self._send_json(200, res)
-                except ValueError as ve:
-                    self._send_json(400, {"ok": False, "error": str(ve)})
-                return
-
-            if path == "/api/farma/voice/enroll":
-                farmacia_id = safe_farmacia_id(body, 1)
-                try:
-                    profile = db.register_voice_profile(body, farmacia_id=farmacia_id)
-                    self._send_json(200, {"ok": True, "profile": profile})
-                except ValueError as ve:
-                    self._send_json(400, {"ok": False, "error": str(ve)})
-                return
-
-            if path == "/api/farma/voice/delete":
-                farmacia_id = safe_farmacia_id(body, 1)
-                voice_id = int(body.get("id", 0))
-                db.delete_voice_profile(voice_id=voice_id, farmacia_id=farmacia_id)
-                profiles = db.list_voice_profiles(farmacia_id=farmacia_id)
-                self._send_json(200, {"ok": True, "profiles": profiles, "max_voces": 5})
-                return
-
             if path == "/api/farma/unmet-demand/record":
                 farmacia_id = safe_farmacia_id(body, 1)
                 termino = str(body.get("termino_buscado", "")).strip()
                 origen = str(body.get("origen", "POS")).strip()
                 rec = None
-                if termino and farma_brain._is_valid_medicine_demand(termino):
-                    enr = farma_brain._fallback_enrichment(termino, "")
+                if termino:
                     rec = db.record_unmet_demand(
                         termino_buscado=termino,
                         origen=origen,
                         farmacia_id=farmacia_id,
-                        principio_activo_sugerido=enr.get("principio_activo_dci", ""),
-                        categoria_sugerida=enr.get("familia_farmacologica", "")
+                        principio_activo_sugerido="",
+                        categoria_sugerida=""
                     )
                 items = db.list_unmet_demand(farmacia_id=farmacia_id)
                 self._send_json(200, {"ok": True, "recorded": rec, "items": items, "total_faltantes": len(items)})
@@ -1847,29 +1753,6 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 db.resolve_unmet_demand(demand_id=demand_id, farmacia_id=farmacia_id)
                 items = db.list_unmet_demand(farmacia_id=farmacia_id)
                 self._send_json(200, {"ok": True, "items": items, "total_faltantes": len(items)})
-                return
-
-            if path == "/api/farma/voice/command":
-                farmacia_id = safe_farmacia_id(body, 1)
-                transcript = str(body.get("transcript", "")).strip()
-                context_type = str(body.get("context_type", "POS")).strip()
-                operator_name = str(body.get("operator_name", "Operador")).strip()
-                session_id = str(body.get("session_id", f"{context_type}_{farmacia_id}")).strip()
-                client_memory = body.get("client_memory")
-                catalog = db.list_products(farmacia_id=farmacia_id) or body.get("catalogo_resumen") or []
-                sales_summary = db.get_dashboard_and_reports(farmacia_id=farmacia_id)
-                res = farma_brain.parse_voice_command(
-                    transcript=transcript,
-                    context_type=context_type,
-                    catalog_products=catalog,
-                    operator_name=operator_name,
-                    session_id=session_id,
-                    client_memory=client_memory,
-                    sales_summary=sales_summary
-                )
-                # Demanda insatisfecha desactivada permanentemente por voz
-                pass
-                self._send_json(200, res)
                 return
 
             if path == "/api/delivery/login-repartidor":
@@ -1925,6 +1808,50 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, res)
                 return
 
+            if path == "/api/whatsapp/order-action":
+                farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                res = db.handle_whatsapp_order_action(
+                    farmacia_id=farmacia_id,
+                    codigo_orden=str(body.get("codigo_orden", "")),
+                    log_id=body.get("log_id"),
+                    accion=str(body.get("accion", "")),
+                    telefono=str(body.get("telefono", "")),
+                    mensaje=str(body.get("mensaje", "")),
+                )
+                self._send_json(200, res)
+                return
+
+            if path == "/api/whatsapp/log-custom":
+                farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                tel = str(body.get("telefono", "")).strip()
+                msg = str(body.get("mensaje", "")).strip()
+                cod = str(body.get("codigo_orden", "ALERTA-CRONICO")).strip() or "ALERTA-CRONICO"
+                rol = str(body.get("destinatario_rol", "PACIENTE")).strip() or "PACIENTE"
+                if not tel or not msg:
+                    self._send_json(400, {"ok": False, "error": "Teléfono y mensaje son requeridos."})
+                    return
+                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                digits = "".join(filter(str.isdigit, tel))
+                if len(digits) == 10:
+                    digits = "1" + digits
+                wa_url = f"https://wa.me/{digits}"
+                with db._get_connection(farmacia_id) as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO notificaciones_whatsapp (
+                            farmacia_id, fecha_hora, codigo_orden, destinatario_rol, telefono_destino,
+                            proveedor_api, endpoint_url, mensaje_texto, payload_json, respuesta_json, http_status, enviado_en_vivo
+                        ) VALUES (?, ?, ?, ?, ?, 'WHATSAPP_WEB', ?, ?, '{}', '{"status":"ok"}', 200, 1)
+                        """,
+                        (farmacia_id, now_str, cod, rol, tel, wa_url, msg),
+                    )
+                self._send_json(200, {"ok": True, "wa_url": wa_url})
+                return
+
             if path == "/api/whatsapp/enviar-alerta-cronico":
                 farmacia_id = safe_farmacia_id(body, 1)
                 pac_id = int(body.get("paciente_cronico_id", 0))
@@ -1942,31 +1869,6 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 farmacia_id = safe_farmacia_id(body, 1)
                 res = db.generate_escpos_thermal_ticket(ticket_data={"tipo": "PULSO APERTURA GAVETA", "is_corte": False}, open_drawer=True)
                 self._send_json(200, {"ok": True, "mensaje": "Pulso ESC/POS de apertura enviado a gaveta de dinero (RJ11)", "raw_hex": res["raw_hex"]})
-                return
-
-            if path == "/api/ai/generate-kits":
-                farmacia_id = safe_farmacia_id(body, 1)
-                kits = ai_engine.generate_ai_medical_kits(farmacia_id=farmacia_id)
-                self._send_json(200, {"ok": True, "kits": kits})
-                return
-
-            if path == "/api/ai/evaluate-vitals":
-                eval_res = ai_engine.evaluate_vital_signs_interactive(body)
-                self._send_json(200, eval_res)
-                return
-
-            if path == "/api/ai/ask-copilot":
-                farmacia_id = safe_farmacia_id(body, 1)
-                question = str(body.get("question", ""))
-                ans = ai_engine.ask_pos_copilot(farmacia_id=farmacia_id, question=question)
-                self._send_json(200, ans)
-                return
-
-            if path == "/api/ai/ask-app-guide":
-                farmacia_id = safe_farmacia_id(body, 1)
-                question = str(body.get("question", ""))
-                ans = ai_engine.ask_app_patient_guide(farmacia_id=farmacia_id, question=question)
-                self._send_json(200, ans)
                 return
 
             if path == "/api/pharmaceutical-care":
@@ -2038,25 +1940,25 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/sales/partial-return":
                 farmacia_id = safe_farmacia_id(body, 1)
-                if not self._require_pharmacy_auth(farmacia_id):
+                if not self._require_admin_role(farmacia_id):
                     return
                 res = db.partial_return_pos_items(
                     farmacia_id=farmacia_id,
                     transaccion_id=int(body.get("transaccion_id", 0)),
                     items_to_return=body.get("items", []),
                     motivo=str(body.get("motivo", "Devolución parcial en mostrador")),
-                    usuario=str(body.get("usuario", "Cajero Mostrador")),
+                    usuario=str(body.get("usuario", "Administrador")),
                 )
                 self._send_json(200, res)
                 return
 
             if path == "/api/sales/annul":
                 farmacia_id = safe_farmacia_id(body, 1)
-                if not self._require_pharmacy_auth(farmacia_id):
+                if not self._require_admin_role(farmacia_id):
                     return
                 tx_id = int(body.get("transaccion_id", 0))
-                motivo = str(body.get("motivo", "Devolución / Anulación rápida en mostrador"))
-                usuario = str(body.get("usuario", "Cajero Mostrador"))
+                motivo = str(body.get("motivo", "Devolución / Anulación en mostrador"))
+                usuario = str(body.get("usuario", "Administrador"))
                 res = db.annul_pos_transaction(farmacia_id, tx_id, motivo=motivo, usuario=usuario)
                 self._send_json(200, res)
                 return
@@ -2230,120 +2132,11 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/products":
-                # INGRESO DE INVENTARIO ASISTIDO POR FARMA:
-                # Si falta Principio Activo o metadatos clínicos, FarmaBrain enriquece automáticamente
-                nom_com = str(body.get("nombre_comercial", "")).strip()
-                conc = str(body.get("concentracion", "")).strip()
-                try:
-                    meta = farma_brain.enrich_medication_metadata(nom_com, conc)
-                    if not body.get("principio_activo"):
-                        body["principio_activo"] = meta.get("principio_activo_dci", nom_com)
-                    body["principio_activo_dci"] = meta.get("principio_activo_dci", body.get("principio_activo", nom_com))
-                    body["familia_farmacologica"] = meta.get("familia_farmacologica", body.get("categoria", ""))
-                    body["codigo_atc"] = meta.get("codigo_atc", "")
-                    body["generacion"] = meta.get("generacion", "1ª Generación")
-                    if "es_controlado" not in body:
-                        body["es_controlado"] = meta.get("es_controlado", False)
-                    if "requiere_ajuste_renal" not in body:
-                        body["requiere_ajuste_renal"] = meta.get("requiere_ajuste_renal", False)
-                except Exception as e_meta:
-                    print(f"[FarmaBrain] Error enriqueciendo metadatos clínicos: {e_meta}")
-
+                farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
                 new_prod = db.create_or_update_product(body)
-                try:
-                    ai_engine.generate_ai_medical_kits(farmacia_id=safe_farmacia_id(body, 1))
-                except Exception:
-                    pass
                 self._send_json(201, {"ok": True, "product": new_prod})
-                return
-
-            if path == "/api/inventory/batch-analysis":
-                farmacia_id = safe_farmacia_id(body, 1)
-                analysis = farma_brain.analyze_inventory_batch(farmacia_id=farmacia_id, db_manager=db)
-                self._send_json(200, analysis)
-                return
-
-            
-            
-            if path == "/api/finanzas/conciliar-transferencia":
-                farmacia_id = safe_farmacia_id(body, 1)
-                total_venta_esperado = float(body.get("total_venta_esperado", 0.0))
-                image_base64 = body.get("imagen_base64", "")
-                mime_type = body.get("mime_type", "image/jpeg")
-                paciente_id = body.get("paciente_id")
-                transaccion_id = body.get("transaccion_id")
-
-                import base64
-                image_bytes = b""
-                if image_base64:
-                    try:
-                        if "," in image_base64:
-                            image_base64 = image_base64.split(",", 1)[1]
-                        image_bytes = base64.b64decode(image_base64)
-                    except Exception as e:
-                        print(f"[Conciliacion] Error base64: {e}")
-
-                # 1. OCR Multimodal del Comprobante
-                voucher_info = farma_brain.extract_transfer_voucher_ocr(image_bytes=image_bytes, mime_type=mime_type)
-                monto_transferido = float(voucher_info.get("monto", 0.0))
-                banco = voucher_info.get("banco", "Banco Dominicano")
-                ref_num = str(voucher_info.get("numero_referencia", "")).strip().upper()
-                fecha_tx = voucher_info.get("fecha_hora", "")
-
-                # 2. FILTRO ANTI-FRAUDE 1: Coincidencia de Monto
-                # Si el monto de la transferencia es menor al total de la venta esperada
-                if total_venta_esperado > 0 and monto_transferido < (total_venta_esperado - 0.05):
-                    diferencia = round(total_venta_esperado - monto_transferido, 2)
-                    alerta_msg = f"ALERTA ROJA ANTI-FRAUDE: El comprobante es por RD$ {monto_transferido:.2f}, pero el total de la venta es RD$ {total_venta_esperado:.2f}. Faltan RD$ {diferencia:.2f}."
-                    self._send_json(200, {
-                        "ok": False,
-                        "nivel_riesgo": "ROJO",
-                        "bloquear_cobro": True,
-                        "error_fraude": "MONTO_INSUFICIENTE",
-                        "mensaje_alerta": alerta_msg,
-                        "farma_dialogo": f"Atención cajero: El váucher transferido tiene un monto menor al total de la factura. Cobro bloqueado de inmediato.",
-                        "datos_voucher": voucher_info
-                    })
-                    return
-
-                # 3. FILTRO ANTI-FRAUDE 2: Número de Referencia ÚNICO
-                res_registro = db.verificar_y_registrar_transferencia(
-                    farmacia_id=farmacia_id,
-                    numero_referencia=ref_num,
-                    banco=banco,
-                    monto=monto_transferido,
-                    fecha=fecha_tx,
-                    paciente_id=paciente_id,
-                    transaccion_id=transaccion_id
-                )
-
-                if not res_registro["ok"] and res_registro.get("duplicado"):
-                    alerta_msg = f"ALERTA ROJA DE FRAUDE: El número de referencia bancaria {ref_num} YA FUE REGISTRADO PREVIAMENTE en el sistema. Posible duplicado o váucher reutilizado."
-                    self._send_json(200, {
-                        "ok": False,
-                        "nivel_riesgo": "ROJO",
-                        "bloquear_cobro": True,
-                        "error_fraude": "REFERENCIA_DUPLICADA",
-                        "mensaje_alerta": alerta_msg,
-                        "farma_dialogo": f"Peligro: Este váucher ya fue utilizado en otra venta. Facturación cancelada para prevenir fraude.",
-                        "datos_voucher": voucher_info,
-                        "registro_previo": res_registro.get("registro_previo")
-                    })
-                    return
-
-                # Transferencia válida y verificada
-                self._send_json(200, {
-                    "ok": True,
-                    "nivel_riesgo": "VERDE",
-                    "bloquear_cobro": False,
-                    "banco": banco,
-                    "numero_referencia": ref_num,
-                    "monto_transferido": monto_transferido,
-                    "fecha_transferencia": fecha_tx,
-                    "pago_id": res_registro.get("pago_id"),
-                    "mensaje": "Váucher bancario validado con éxito. Sin duplicados y monto exacto.",
-                    "farma_dialogo": f"Transferencia de {banco} por RD$ {monto_transferido:.2f} verificada con éxito. Referencia {ref_num} validada."
-                })
                 return
 
             if path == "/api/caja/cierre-asistido":
@@ -2394,162 +2187,15 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 })
                 return
 
-            if path == "/api/whatsapp/recepcion-receta":
-                farmacia_id = safe_farmacia_id(body, 1)
-                image_base64 = body.get("imagen_base64", "")
-                mime_type = body.get("mime_type", "image/jpeg")
-                paciente_id = body.get("paciente_id")
-                paciente_nombre = body.get("paciente_nombre", "")
-                paciente_telefono = body.get("paciente_telefono", "")
-
-                # Extraer imagen binaria si viene en base64
-                import base64
-                image_bytes = b""
-                if image_base64:
-                    try:
-                        if "," in image_base64:
-                            image_base64 = image_base64.split(",", 1)[1]
-                        image_bytes = base64.b64decode(image_base64)
-                    except Exception as e:
-                        print(f"[RecepcionReceta] Error al decodificar base64: {e}")
-
-                # 1. Invocar Gemini Multimodal OCR
-                ocr_result = farma_brain.extract_prescription_multimodal(
-                    image_bytes=image_bytes,
-                    mime_type=mime_type
-                )
-
-                med_prescritos = ocr_result.get("medicamentos", [])
-                medico_info = ocr_result.get("medico", {})
-                pac_info = ocr_result.get("paciente", {})
-                if not paciente_nombre and pac_info.get("nombre"):
-                    paciente_nombre = pac_info["nombre"]
-
-                # 2. Cotejar automáticamente contra el inventario real (stock > 0)
-                productos_en_stock = []
-                with db._get_connection(farmacia_id=farmacia_id) as conn:
-                    # Traer productos activos con stock > 0
-                    p_rows = conn.execute("""
-                        SELECT id, codigo_barras, nombre_comercial, principio_activo,
-                               concentracion, precio_base, stock_total_unidades, ubicacion_anaquel
-                        FROM productos
-                        WHERE farmacia_id = ? AND activo = 1 AND stock_total_unidades > 0
-                    """, (farmacia_id,)).fetchall()
-                    stock_list = [dict(r) for r in p_rows]
-
-                matched_items = []
-                for med in med_prescritos:
-                    nombre_buscado = med.get("nombre_comercial", "").lower()
-                    dci_buscado = med.get("principio_activo_dci", "").lower()
-                    cant_req = int(med.get("cantidad_solicitada", 1))
-
-                    matched = None
-                    for sp in stock_list:
-                        sp_nom = sp["nombre_comercial"].lower()
-                        sp_pa = (sp.get("principio_activo") or "").lower()
-                        if (nombre_buscado and nombre_buscado in sp_nom) or (dci_buscado and dci_buscado in sp_pa):
-                            matched = sp
-                            break
-
-                    if matched and matched["stock_total_unidades"] > 0:
-                        matched_items.append({
-                            "producto_id": matched["id"],
-                            "nombre_comercial": matched["nombre_comercial"],
-                            "principio_activo": matched["principio_activo"],
-                            "concentracion": matched["concentracion"],
-                            "cantidad": cant_req,
-                            "precio_unitario": float(matched["precio_base"]),
-                            "subtotal": round(float(matched["precio_base"]) * cant_req, 2),
-                            "ubicacion_anaquel": matched["ubicacion_anaquel"],
-                            "posologia": med.get("posologia", "Según prescripción médica"),
-                            "stock_actual": matched["stock_total_unidades"]
-                        })
-
-                # 3. Crear pre-carrito exclusivo asociado a ese paciente_id
-                pid_final = int(paciente_id or 1)
-                pre_cart = db.save_pre_carrito(
-                    farmacia_id=farmacia_id,
-                    paciente_id=pid_final,
-                    origen="WHATSAPP_RECETA",
-                    items=matched_items,
-                    codigo_receta=f"RX-WA-{pid_final}"
-                )
-
-                # 4. Registrar receta formal en recetas_medicas
-                try:
-                    db.create_prescription(farmacia_id, {
-                        "paciente_nombre": paciente_nombre or "Paciente WhatsApp",
-                        "paciente_telefono": paciente_telefono or "",
-                        "medico_nombre": medico_info.get("nombre", "Dr. Prescriptor"),
-                        "medico_exequatur": medico_info.get("exequatur", ""),
-                        "centro_medico": medico_info.get("centro_medico", ""),
-                        "medicamentos_prescritos": json.dumps(med_prescritos, ensure_ascii=False),
-                        "diagnostico": pac_info.get("diagnostico", "Receta WhatsApp")
-                    })
-                except Exception as e:
-                    print(f"[RecepcionReceta] Advertencia al guardar receta formal: {e}")
-
-                # 5. Notificación Push / WebSocket a la caja física
-                p_nombre_display = paciente_nombre or f"Paciente #{pid_final}"
-                cant_stock = len(matched_items)
-                ws_mensaje = f"Nueva receta procesada de {p_nombre_display}. {cant_stock} productos en stock listos para revisión y despacho."
-                try:
-                    servidor_asistente_ws.broadcast_farmabot({
-                        "titulo": "Nueva Receta WhatsApp Recibida",
-                        "mensaje_dialogo": ws_mensaje,
-                        "postura_robot": "medico",
-                        "tipo_dialogo": "alerta",
-                        "elemento_a_resaltar": "#pos-cart-tbody"
-                    })
-                except Exception as e:
-                    print(f"[RecepcionReceta] WS broadcast error: {e}")
-
-                self._send_json(200, {
-                    "ok": True,
-                    "mensaje": "Receta procesada exitosamente con IA multimodal",
-                    "paciente_id": pid_final,
-                    "paciente_nombre": p_nombre_display,
-                    "medico": medico_info,
-                    "medicamentos_extraidos": med_prescritos,
-                    "items_en_stock": matched_items,
-                    "pre_carrito": pre_cart,
-                    "notificacion_caja": ws_mensaje
-                })
-                return
-
-            if path == "/api/farma/asistir":
-                farmacia_id = safe_farmacia_id(body, 1)
-                current_user = self._get_authenticated_user()
-                caller_role = (current_user.get("role") if current_user else "ROL_ANONIMO")
-                
-                # Inyectar rol autenticado en el payload para proteger datos privados / costos
-                body["caller_role"] = caller_role
-                if current_user and current_user.get("user_id"):
-                    body["caller_user_id"] = current_user.get("user_id")
-
-                assist_result = farma_brain.assist_pos_checkout(farmacia_id=farmacia_id, payload=body, db_manager=db)
-                
-                # Si el usuario es un paciente de la app (ROL_PACIENTE_APP), proteger costos y notas internas de almacén
-                if caller_role == "ROL_PACIENTE_APP" or body.get("canal") == "APP_PACIENTE":
-                    if "productos_sustitutos_en_stock" in assist_result:
-                        for p in assist_result["productos_sustitutos_en_stock"]:
-                            p.pop("precio_costo", None)
-                            p.pop("margen_ganancia", None)
-                    # Diálogo adaptado con calidez al paciente
-                    if assist_result.get("farma_dialogo"):
-                        dlg = assist_result["farma_dialogo"]
-                        dlg = dlg.replace("personal de farmacia", "apreciado cliente").replace("cajero", "cliente")
-                        assist_result["farma_dialogo"] = dlg
-
-                self._send_json(200, assist_result)
-                return
-
             if path in ("/api/products/update", "/api/products/edit"):
                 farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
                 producto_id = int(body.get("producto_id", 0))
-                actor_role = str(body.get("actor_role", "")).upper()
+                current_user = self._get_authenticated_user() or {}
+                actor_role = str(current_user.get("staff_role") or body.get("actor_role") or "").upper()
                 if actor_role in ("CAJERO", "VENDEDOR"):
-                    self._send_json(403, {"ok": False, "error": "Acceso denegado: El Cajero solo tiene permisos de consulta y venta. No puede editar productos ni precios."})
+                    self._send_json(403, {"ok": False, "error": "Acceso denegado: La cuenta de Vendedor solo puede vender, tirar corte de caja y agregar medicamentos nuevos. No puede editar productos ni precios."})
                     return
                 if actor_role in ("REGENTE", "REGENTE_FARMACEUTICO"):
                     # El regente puede editar lotes y vencimientos de inventario, pero no el precio base ni costo
@@ -2565,6 +2211,8 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path in ("/api/products/delete", "/api/products/remove"):
                 farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_admin_role(farmacia_id):
+                    return
                 producto_id = int(body.get("producto_id", 0))
                 del_res = db.delete_product(farmacia_id, producto_id)
                 self._send_json(200, {"ok": True, "deleted": del_res})
@@ -2605,15 +2253,15 @@ def _start_auto_backup_thread() -> None:
     def _loop() -> None:
         while True:
             try:
-                ids = [1]
+                ids = []
                 try:
                     if os.path.isfile(db.master_db_path):
                         import sqlite3 as _sq
                         mc = _sq.connect(db.master_db_path, timeout=10.0)
-                        ids = [int(r[0]) for r in mc.execute("SELECT id FROM farmacias_directorio").fetchall()] or [1]
+                        ids = [int(r[0]) for r in mc.execute("SELECT id FROM farmacias_directorio WHERE activa = 1").fetchall()]
                         mc.close()
                 except Exception:
-                    ids = [1]
+                    ids = []
                 for fid in ids:
                     saved = db.run_automatic_backup(fid)
                     if saved:
@@ -2641,4 +2289,11 @@ def run_server(port: int = 8080) -> None:
 
 if __name__ == "__main__":
     port_arg = int(os.environ.get("PORT", 8080))
+    if "--port" in sys.argv:
+        try:
+            idx = sys.argv.index("--port")
+            if idx + 1 < len(sys.argv):
+                port_arg = int(sys.argv[idx + 1])
+        except Exception:
+            pass
     run_server(port_arg)

@@ -89,6 +89,11 @@ class DatabaseManager:
 
         os.makedirs(self.tenants_dir, exist_ok=True)
 
+        # Garantizar que farmasys_master.db exista ANTES de _init_schema para que siempre tenga todas las tablas globales
+        if not os.path.isfile(self.master_db_path):
+            _init_m = sqlite3.connect(self.master_db_path, timeout=10.0)
+            _init_m.close()
+
         self._init_schema()
 
         self._seed_initial_data()
@@ -163,6 +168,14 @@ class DatabaseManager:
             tx_cols = [col[1] for col in conn.execute("PRAGMA table_info(transacciones)").fetchall()]
             if tx_cols and "pago_mixto_json" not in tx_cols:
                 conn.execute("ALTER TABLE transacciones ADD COLUMN pago_mixto_json TEXT DEFAULT ''")
+        except Exception:
+            pass
+
+        # Asegurar columna unidades_por_caja en productos para cajas con cantidad exacta personalizable
+        try:
+            prod_cols = [col[1] for col in conn.execute("PRAGMA table_info(productos)").fetchall()]
+            if prod_cols and "unidades_por_caja" not in prod_cols:
+                conn.execute("ALTER TABLE productos ADD COLUMN unidades_por_caja INTEGER DEFAULT NULL")
         except Exception:
             pass
 
@@ -641,7 +654,7 @@ class DatabaseManager:
                 cajero_nombre TEXT NOT NULL DEFAULT 'Cajero Davalsi',
                 tasa_cambio_usd REAL NOT NULL DEFAULT 60.00,
                 fondo_inicial_dop REAL NOT NULL DEFAULT 3000.00,
-                fondo_inicial_usd REAL NOT NULL DEFAULT 50.00,
+                fondo_inicial_usd REAL NOT NULL DEFAULT 0.00,
                 ventas_efectivo_dop REAL NOT NULL DEFAULT 0.0,
                 ventas_efectivo_usd REAL NOT NULL DEFAULT 0.0,
                 ventas_tarjeta_dop REAL NOT NULL DEFAULT 0.0,
@@ -851,7 +864,9 @@ class DatabaseManager:
 
                 unidades_por_blister INTEGER NOT NULL DEFAULT 10,
 
-                blisters_por_caja INTEGER NOT NULL DEFAULT 3,
+                blisters_por_caja INTEGER NOT NULL DEFAULT 10,
+
+                unidades_por_caja INTEGER DEFAULT NULL,
 
                 stock_total_unidades INTEGER NOT NULL DEFAULT 0,
 
@@ -1269,7 +1284,9 @@ class DatabaseManager:
 
                     unidades_por_blister INTEGER NOT NULL DEFAULT 10,
 
-                    blisters_por_caja INTEGER NOT NULL DEFAULT 3,
+                    blisters_por_caja INTEGER NOT NULL DEFAULT 10,
+
+                    unidades_por_caja INTEGER DEFAULT NULL,
 
                     stock_total_unidades INTEGER NOT NULL DEFAULT 0,
 
@@ -2210,7 +2227,7 @@ class DatabaseManager:
         Matriz de Control de Roles y Permisos (RBAC):
         - CAJERO: Solo ventas y consulta de precios/stock. Bloqueado en edición de precios, arqueos, quejas y psicotrópicos.
         - REGENTE: Control técnico de psicotrópicos (Ley 50-88), validación de recetas, alertas clínicas e inventario técnico.
-        - ADMINISTRADOR: Control total de precios, arqueos y cortes de caja, quejas con IA, reportes y configuración.
+        - ADMINISTRADOR: Control total de precios, arqueos y cortes de caja, quejas de clientes, reportes y configuración.
         """
         r = str(rol or "CAJERO").strip().upper()
         if r in ("VENDEDOR", "CAJERA"):
@@ -2720,8 +2737,17 @@ class DatabaseManager:
         elif t == "paciente":
             pid = int(account_id)
             with self._get_connection() as mconn:
+                row_em = mconn.execute("SELECT email FROM pacientes_usuarios WHERE id = ?", (pid,)).fetchone()
                 mconn.execute("DELETE FROM pacientes_usuarios WHERE id = ?", (pid,))
                 mconn.execute("DELETE FROM pacientes WHERE id = ?", (pid,))
+                if row_em and str(row_em["email"] or "").strip():
+                    try:
+                        mconn.execute(
+                            "DELETE FROM pacientes_reset_codes WHERE LOWER(TRIM(email)) = ?",
+                            (str(row_em["email"]).strip().lower(),),
+                        )
+                    except Exception:
+                        pass
             return True
         elif t == "farmacia":
             fid = int(account_id)
@@ -2729,6 +2755,84 @@ class DatabaseManager:
             return True
         else:
             raise ValueError(f"Tipo de cuenta '{tipo}' no reconocido.")
+
+    def patient_account_exists(self, patient_id: Any = None, telefono: str = "", email: str = "") -> bool:
+        """Verifica si una cuenta de paciente activa aún existe en la base de datos."""
+        tel_digits = "".join(filter(str.isdigit, str(telefono or "")))
+        em_clean = str(email or "").strip().lower()
+        norm_tel_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefono, ''), '-', ''), ' ', ''), '(', ''), ')', ''), '+', ''), '.', '')"
+        with self._get_connection() as conn:
+            if patient_id not in (None, "", 0, "0"):
+                try:
+                    row = conn.execute(
+                        "SELECT id FROM pacientes_usuarios WHERE id = ? AND activo = 1 LIMIT 1",
+                        (int(patient_id),),
+                    ).fetchone()
+                    if row:
+                        return True
+                except Exception:
+                    pass
+            if tel_digits:
+                row = conn.execute(
+                    f"SELECT id FROM pacientes_usuarios WHERE {norm_tel_sql} = ? AND activo = 1 LIMIT 1",
+                    (tel_digits,),
+                ).fetchone()
+                if row:
+                    return True
+            if em_clean:
+                row = conn.execute(
+                    "SELECT id FROM pacientes_usuarios WHERE LOWER(TRIM(COALESCE(email, ''))) = ? AND activo = 1 LIMIT 1",
+                    (em_clean,),
+                ).fetchone()
+                if row:
+                    return True
+        return False
+
+    def purge_all_patient_accounts(self) -> Dict[str, Any]:
+        """Elimina absolutamente todas las cuentas de pacientes/clientes de la App y sus códigos de recuperación."""
+        deleted_counts: Dict[str, int] = {}
+        tables_to_clear = [
+            "pacientes_usuarios",
+            "pacientes",
+            "pacientes_reset_codes",
+            "pacientes_cronicos",
+            "pacientes_alergias",
+            "historial_antropometrico_vitales",
+            "loyalty_members",
+        ]
+        with self._get_connection() as mconn:
+            existing_tables = {
+                r[0] for r in mconn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            for tbl in tables_to_clear:
+                if tbl in existing_tables:
+                    cur = mconn.execute(f'DELETE FROM "{tbl}"')
+                    deleted_counts[tbl] = cur.rowcount if cur.rowcount is not None else 0
+            try:
+                mconn.execute("DELETE FROM sqlite_sequence WHERE name IN ('pacientes_usuarios', 'pacientes', 'pacientes_reset_codes')")
+            except Exception:
+                pass
+
+        # Limpiar también tablas de pacientes en bases tenant si existen
+        if os.path.isdir(self.tenants_dir):
+            for fname in os.listdir(self.tenants_dir):
+                if not fname.endswith(".db"):
+                    continue
+                tpath = os.path.join(self.tenants_dir, fname)
+                try:
+                    tconn = sqlite3.connect(tpath)
+                    t_existing = {
+                        r[0] for r in tconn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                    }
+                    for tbl in tables_to_clear:
+                        if tbl in t_existing:
+                            tconn.execute(f'DELETE FROM "{tbl}"')
+                    tconn.commit()
+                    tconn.close()
+                except Exception:
+                    pass
+
+        return {"ok": True, "deleted": deleted_counts}
 
 
 
@@ -2776,7 +2880,7 @@ class DatabaseManager:
 
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        with self._get_connection() as conn:
+        with self._get_connection(farmacia_id=int(farmacia_id)) as conn:
 
             cur = conn.execute(
 
@@ -2810,7 +2914,7 @@ class DatabaseManager:
 
             raise ValueError("El monto del abono debe ser mayor a RD$ 0.")
 
-        with self._get_connection() as conn:
+        with self._get_connection(farmacia_id=int(farmacia_id)) as conn:
 
             row = conn.execute(
 
@@ -2894,7 +2998,7 @@ class DatabaseManager:
 
 
 
-        with self._get_connection() as conn:
+        with self._get_connection(farmacia_id=int(farmacia_id)) as conn:
 
             cur = conn.execute(
 
@@ -3248,9 +3352,9 @@ class DatabaseManager:
 
         u_blist = max(1, int(d.get("unidades_por_blister", 10)))
 
-        b_caja = max(1, int(d.get("blisters_por_caja", 3)))
+        b_caja = max(1, int(d.get("blisters_por_caja", 10)))
 
-        u_caja = u_blist * b_caja
+        u_caja = InventoryMathEngine.resolve_units_per_box(u_blist, b_caja, d.get("unidades_por_caja"))
 
 
 
@@ -3263,6 +3367,8 @@ class DatabaseManager:
             blisters_por_caja=b_caja,
 
             stock_minimo_alerta=d["stock_minimo_alerta"],
+
+            unidades_por_caja=u_caja,
 
         )
 
@@ -3277,6 +3383,8 @@ class DatabaseManager:
             descuento_blister_pct=d.get("descuento_blister_pct", 0.0),
 
             descuento_caja_pct=d.get("descuento_caja_pct", 0.0),
+
+            unidades_por_caja=u_caja,
 
         )
 
@@ -3503,7 +3611,13 @@ class DatabaseManager:
 
         u_blister = max(1, int(data.get("unidades_por_blister", 10)))
 
-        b_caja = max(1, int(data.get("blisters_por_caja", 3)))
+        raw_u_caja = data.get("unidades_por_caja")
+        if raw_u_caja is not None and str(raw_u_caja).strip() != "":
+            u_caja = max(1, int(raw_u_caja))
+            b_caja = max(1, int(data.get("blisters_por_caja") or max(1, u_caja // u_blister)))
+        else:
+            b_caja = max(1, int(data.get("blisters_por_caja", 10)))
+            u_caja = max(1, u_blister * b_caja)
 
         stock_unidades = max(0, int(data.get("stock_total_unidades", 0)))
 
@@ -3544,6 +3658,7 @@ class DatabaseManager:
                         laboratorio = ?, categoria = ?, sintomas_tags = ?, unidad_minima_nombre = ?,
                         precio_base = ?, descuento_blister_pct = ?, descuento_caja_pct = ?,
                         requiere_receta = ?, unidades_por_blister = ?, blisters_por_caja = ?,
+                        unidades_por_caja = ?,
                         stock_total_unidades = ?, stock_minimo_alerta = ?, lote = ?,
                         fecha_vencimiento = ?, ubicacion_anaquel = ?
                     WHERE id = ?
@@ -3551,10 +3666,10 @@ class DatabaseManager:
                     (
                         str(data["nombre_comercial"]).strip(),
                         str(data.get("principio_activo", "N/A")).strip() or "N/A",
-                        str(data.get("concentracion", "1 Unidad")).strip() or "1 Unidad",
-                        str(data.get("laboratorio", "Distribución General")).strip() or "Distribución General",
-                        str(data.get("categoria", "Cuidado Personal")).strip() or "Cuidado Personal",
-                        str(data.get("sintomas_tags", "higiene,cuidado personal,farmacia")).strip() or "farmacia",
+                        str(data.get("concentracion", "")).strip(),
+                        str(data.get("laboratorio", "")).strip() or "Estándar",
+                        str(data.get("categoria", "Medicamentos")).strip() or "Medicamentos",
+                        str(data.get("sintomas_tags", "farmacia")).strip() or "farmacia",
                         u_min_nombre,
                         float(data["precio_base"]),
                         float(data.get("descuento_blister_pct", 0.0)),
@@ -3562,6 +3677,7 @@ class DatabaseManager:
                         1 if data.get("requiere_receta") else 0,
                         u_blister,
                         b_caja,
+                        u_caja,
                         stock_unidades,
                         int(data.get("stock_minimo_alerta", 5)),
                         lote,
@@ -3580,19 +3696,19 @@ class DatabaseManager:
                         farmacia_id, codigo_barras, nombre_comercial, principio_activo, concentracion,
                         laboratorio, categoria, sintomas_tags, unidad_minima_nombre,
                         precio_base, descuento_blister_pct, descuento_caja_pct, requiere_receta,
-                        unidades_por_blister, blisters_por_caja, stock_total_unidades,
+                        unidades_por_blister, blisters_por_caja, unidades_por_caja, stock_total_unidades,
                         stock_minimo_alerta, lote, fecha_vencimiento, ubicacion_anaquel
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         farmacia_id,
                         cb,
                         str(data["nombre_comercial"]).strip(),
                         str(data.get("principio_activo", "N/A")).strip() or "N/A",
-                        str(data.get("concentracion", "1 Unidad")).strip() or "1 Unidad",
-                        str(data.get("laboratorio", "Distribución General")).strip() or "Distribución General",
-                        str(data.get("categoria", "Cuidado Personal")).strip() or "Cuidado Personal",
-                        str(data.get("sintomas_tags", "higiene,cuidado personal,farmacia")).strip() or "farmacia",
+                        str(data.get("concentracion", "")).strip(),
+                        str(data.get("laboratorio", "")).strip() or "Estándar",
+                        str(data.get("categoria", "Medicamentos")).strip() or "Medicamentos",
+                        str(data.get("sintomas_tags", "farmacia")).strip() or "farmacia",
                         u_min_nombre,
                         float(data["precio_base"]),
                         float(data.get("descuento_blister_pct", 0.0)),
@@ -3600,6 +3716,7 @@ class DatabaseManager:
                         1 if data.get("requiere_receta") else 0,
                         u_blister,
                         b_caja,
+                        u_caja,
                         stock_unidades,
                         int(data.get("stock_minimo_alerta", 5)),
                         lote,
@@ -3703,7 +3820,17 @@ class DatabaseManager:
 
             u_blister = max(1, int(data.get("unidades_por_blister", row["unidades_por_blister"])))
 
-            b_caja = max(1, int(data.get("blisters_por_caja", row["blisters_por_caja"])))
+            raw_u_caja = data.get("unidades_por_caja")
+            if raw_u_caja is not None and str(raw_u_caja).strip() != "":
+                u_caja = max(1, int(raw_u_caja))
+                b_caja = max(1, int(data.get("blisters_por_caja") or max(1, u_caja // u_blister)))
+            elif "unidades_por_blister" in data or "blisters_por_caja" in data:
+                b_caja = max(1, int(data.get("blisters_por_caja", row["blisters_por_caja"])))
+                u_caja = max(1, u_blister * b_caja)
+            else:
+                b_caja = max(1, int(row["blisters_por_caja"]))
+                existing_u_caja = row["unidades_por_caja"] if "unidades_por_caja" in row.keys() else None
+                u_caja = InventoryMathEngine.resolve_units_per_box(u_blister, b_caja, existing_u_caja)
 
             stock_u = int(data.get("stock_total_unidades", row["stock_total_unidades"]))
 
@@ -3799,6 +3926,8 @@ class DatabaseManager:
 
                     blisters_por_caja = ?,
 
+                    unidades_por_caja = ?,
+
                     stock_total_unidades = ?,
 
                     stock_minimo_alerta = ?,
@@ -3840,6 +3969,8 @@ class DatabaseManager:
                     u_blister,
 
                     b_caja,
+
+                    u_caja,
 
                     stock_u,
 
@@ -4205,6 +4336,8 @@ class DatabaseManager:
                     unidades_por_blister=row["unidades_por_blister"],
 
                     blisters_por_caja=row["blisters_por_caja"],
+
+                    unidades_por_caja=row["unidades_por_caja"] if "unidades_por_caja" in row.keys() else None,
 
                 )
 
@@ -6276,115 +6409,344 @@ class DatabaseManager:
 
 
 
-    def list_whatsapp_notifications(self, farmacia_id: int = 1, limit: int = 50) -> List[Dict[str, Any]]:
+    def _ensure_whatsapp_dispatch_columns(self, conn: sqlite3.Connection) -> None:
+        """Garantiza las columnas de despacho en notificaciones_whatsapp para bases de datos existentes."""
+        try:
+            conn.execute(
+                "ALTER TABLE notificaciones_whatsapp ADD COLUMN estado_despacho TEXT NOT NULL DEFAULT 'ACTIVA'"
+            )
+        except Exception:
+            pass
+        try:
+            conn.execute(
+                "ALTER TABLE notificaciones_whatsapp ADD COLUMN fecha_despacho TEXT DEFAULT ''"
+            )
+        except Exception:
+            pass
 
+    def list_whatsapp_notifications(self, farmacia_id: int = 1, limit: int = 120) -> List[Dict[str, Any]]:
         with self._get_connection(farmacia_id=int(farmacia_id)) as conn:
-
+            self._ensure_whatsapp_dispatch_columns(conn)
             rows = conn.execute(
-
                 "SELECT * FROM notificaciones_whatsapp WHERE farmacia_id = ? ORDER BY id DESC LIMIT ?",
-
                 (int(farmacia_id), int(limit)),
-
             ).fetchall()
-
             out = []
-
             for r in rows:
-
                 d = dict(r)
-
+                if not d.get("estado_despacho"):
+                    d["estado_despacho"] = "ACTIVA"
+                if d.get("fecha_despacho") is None:
+                    d["fecha_despacho"] = ""
                 try:
-
                     d["payload_parsed"] = json.loads(d["payload_json"])
-
                 except Exception:
-
                     d["payload_parsed"] = d["payload_json"]
-
                 try:
-
                     d["respuesta_parsed"] = json.loads(d["respuesta_json"])
-
                 except Exception:
-
                     d["respuesta_parsed"] = d["respuesta_json"]
-
                 out.append(d)
-
             return out
+
+    def handle_whatsapp_order_action(
+        self,
+        farmacia_id: int,
+        codigo_orden: str = "",
+        log_id: Any = None,
+        accion: str = "",
+        telefono: str = "",
+        mensaje: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Gestiona acciones interactivas sobre una orden recibida por WhatsApp:
+        - RESPONDER: registra la respuesta de la farmacia bajo la misma orden y genera enlace wa.me prellenado.
+        - ENVIAR_CASA: marca la orden como DESPACHADA_DOMICILIO (sale de Pendientes) y actualiza transacciones/delivery.
+        - RETIRADO_TIENDA: marca la orden como RETIRADA_TIENDA (sale de Pendientes) y completa la transacción.
+        - REABRIR: devuelve la orden al estado ACTIVA (vuelve a Pendientes).
+        """
+        import urllib.parse
+
+        fid = int(farmacia_id)
+        cod = str(codigo_orden or "").strip()
+        act = str(accion or "").strip().upper()
+        tel = str(telefono or "").strip()
+        msg = str(mensaje or "").strip()
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        if act not in ("RESPONDER", "ENVIAR_CASA", "RETIRADO_TIENDA", "REABRIR"):
+            return {"ok": False, "error": f"Acción WhatsApp no válida: {act or '(vacía)'}"}
+
+        with self._get_connection(farmacia_id=fid) as conn:
+            self._ensure_whatsapp_dispatch_columns(conn)
+
+            # Si no llega código de orden pero sí log_id, resolver desde la tabla
+            if not cod and log_id is not None:
+                try:
+                    row = conn.execute(
+                        "SELECT codigo_orden, telefono_destino FROM notificaciones_whatsapp WHERE id = ? AND farmacia_id = ?",
+                        (int(log_id), fid),
+                    ).fetchone()
+                    if row:
+                        cod = str(row["codigo_orden"] or "").strip()
+                        if not tel:
+                            tel = str(row["telefono_destino"] or "").strip()
+                except Exception:
+                    pass
+
+            if not cod:
+                return {"ok": False, "error": "Debe especificar el código de orden."}
+
+            # Si falta teléfono, buscar el del cliente en los mensajes previos de esa orden
+            if not tel:
+                trow = conn.execute(
+                    """
+                    SELECT telefono_destino FROM notificaciones_whatsapp
+                    WHERE farmacia_id = ? AND codigo_orden = ?
+                      AND UPPER(COALESCE(destinatario_rol, '')) != 'FARMACIA'
+                      AND TRIM(COALESCE(telefono_destino, '')) != ''
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (fid, cod),
+                ).fetchone()
+                if not trow:
+                    trow = conn.execute(
+                        """
+                        SELECT telefono_destino FROM notificaciones_whatsapp
+                        WHERE farmacia_id = ? AND codigo_orden = ?
+                          AND TRIM(COALESCE(telefono_destino, '')) != ''
+                        ORDER BY id DESC LIMIT 1
+                        """,
+                        (fid, cod),
+                    ).fetchone()
+                if trow:
+                    tel = str(trow["telefono_destino"] or "").strip()
+
+            digits = "".join(ch for ch in tel if ch.isdigit())
+            if len(digits) == 10:
+                digits = "1" + digits
+
+            if act == "RESPONDER":
+                if not msg:
+                    return {"ok": False, "error": "Escribe un mensaje para responder al cliente."}
+                wa_text = f"Hola, sobre su orden #{cod}: {msg}"
+                wa_url = f"https://wa.me/{digits}?text={urllib.parse.quote(wa_text)}" if digits else ""
+                cur = conn.execute(
+                    """
+                    INSERT INTO notificaciones_whatsapp (
+                        farmacia_id, fecha_hora, codigo_orden, destinatario_rol, telefono_destino,
+                        proveedor_api, endpoint_url, mensaje_texto, payload_json, respuesta_json,
+                        http_status, enviado_en_vivo, estado_despacho, fecha_despacho
+                    ) VALUES (?, ?, ?, 'RESPUESTA_FARMACIA', ?, 'WHATSAPP_WEB', ?, ?, '{}', '{"status":"ok"}', 200, 1, 'ACTIVA', '')
+                    """,
+                    (fid, now_str, cod, tel, wa_url, msg),
+                )
+                return {
+                    "ok": True,
+                    "accion": act,
+                    "codigo_orden": cod,
+                    "log_id": cur.lastrowid,
+                    "wa_url": wa_url,
+                    "message": f"Respuesta registrada en la orden #{cod}.",
+                }
+
+            if act == "ENVIAR_CASA":
+                nuevo_estado = "DESPACHADA_DOMICILIO"
+                conn.execute(
+                    """
+                    UPDATE notificaciones_whatsapp
+                    SET estado_despacho = ?, fecha_despacho = ?
+                    WHERE farmacia_id = ? AND codigo_orden = ?
+                    """,
+                    (nuevo_estado, now_str, fid, cod),
+                )
+                try:
+                    conn.execute(
+                        """
+                        UPDATE transacciones
+                        SET estado_pedido = 'EN_CAMINO'
+                        WHERE farmacia_id = ? AND codigo_orden = ?
+                          AND UPPER(COALESCE(estado_pedido, '')) NOT IN ('ANULADO', 'RECHAZADO_RECETA')
+                        """,
+                        (fid, cod),
+                    )
+                except Exception:
+                    pass
+                try:
+                    conn.execute(
+                        """
+                        UPDATE pedidos_delivery_tracking
+                        SET estado_delivery = 'EN_CAMINO', fecha_actualizacion = ?
+                        WHERE farmacia_id = ? AND codigo_orden = ?
+                        """,
+                        (now_str, fid, cod),
+                    )
+                except Exception:
+                    pass
+                aviso = f"Hola, su pedido #{cod} de Farmacia Davalsi acaba de salir a domicilio. ¡Gracias por preferirnos!"
+                wa_url = f"https://wa.me/{digits}?text={urllib.parse.quote(aviso)}" if digits else ""
+                return {
+                    "ok": True,
+                    "accion": act,
+                    "codigo_orden": cod,
+                    "estado_despacho": nuevo_estado,
+                    "fecha_despacho": now_str,
+                    "wa_url": wa_url,
+                    "message": f"Orden #{cod} enviada a domicilio y quitada de pendientes.",
+                }
+
+            if act == "RETIRADO_TIENDA":
+                nuevo_estado = "RETIRADA_TIENDA"
+                conn.execute(
+                    """
+                    UPDATE notificaciones_whatsapp
+                    SET estado_despacho = ?, fecha_despacho = ?
+                    WHERE farmacia_id = ? AND codigo_orden = ?
+                    """,
+                    (nuevo_estado, now_str, fid, cod),
+                )
+                try:
+                    conn.execute(
+                        """
+                        UPDATE transacciones
+                        SET estado_pedido = 'COMPLETADA'
+                        WHERE farmacia_id = ? AND codigo_orden = ?
+                          AND UPPER(COALESCE(estado_pedido, '')) NOT IN ('ANULADO', 'RECHAZADO_RECETA')
+                        """,
+                        (fid, cod),
+                    )
+                except Exception:
+                    pass
+                return {
+                    "ok": True,
+                    "accion": act,
+                    "codigo_orden": cod,
+                    "estado_despacho": nuevo_estado,
+                    "fecha_despacho": now_str,
+                    "wa_url": "",
+                    "message": f"Orden #{cod} marcada como retirada en farmacia y quitada de pendientes.",
+                }
+
+            # REABRIR
+            conn.execute(
+                """
+                UPDATE notificaciones_whatsapp
+                SET estado_despacho = 'ACTIVA', fecha_despacho = ''
+                WHERE farmacia_id = ? AND codigo_orden = ?
+                """,
+                (fid, cod),
+            )
+            return {
+                "ok": True,
+                "accion": act,
+                "codigo_orden": cod,
+                "estado_despacho": "ACTIVA",
+                "fecha_despacho": "",
+                "wa_url": "",
+                "message": f"Orden #{cod} devuelta a Pendientes.",
+            }
 
 
 
     def authenticate_patient(self, identificador: str, clave_acceso: str) -> Dict[str, Any]:
-
         """
-
-        Valida las credenciales del paciente (por telfono, cdula o email) y su clave de acceso.
-
+        Valida las credenciales del paciente (por teléfono, cédula o correo electrónico) y su clave de acceso.
         """
-
-        id_clean = "".join(filter(str.isdigit, str(identificador or "")))
-
         id_raw = str(identificador or "").strip()
-
         clave_clean = str(clave_acceso or "").strip()
 
-
-
         if not id_raw or not clave_clean:
+            raise ValueError("Debe ingresar su correo electrónico, teléfono o cédula y su clave de acceso.")
 
-            raise ValueError("Debe ingresar su nmero de telfono o cdula y su clave de acceso.")
+        is_email = "@" in id_raw
+        id_email = id_raw.lower() if is_email else ""
+        id_digits = "" if is_email else "".join(filter(str.isdigit, id_raw))
+        id_last10 = id_digits[-10:] if len(id_digits) >= 10 else ""
 
+        norm_tel_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefono, ''), '-', ''), ' ', ''), '(', ''), ')', ''), '+', ''), '.', '')"
+        norm_ced_sql = "REPLACE(REPLACE(REPLACE(COALESCE(cedula, ''), '-', ''), ' ', ''), '.', '')"
 
+        def _find_rows(conn: sqlite3.Connection, active_only: bool = True):
+            act_clause = "activo = 1 AND " if active_only else ""
+            if is_email:
+                rows_em = conn.execute(
+                    f"SELECT * FROM pacientes_usuarios WHERE {act_clause} LOWER(TRIM(COALESCE(email, ''))) = ?",
+                    (id_email,),
+                ).fetchall()
+                if rows_em:
+                    return rows_em
+                # Respaldo: si el correo existe en la tabla `pacientes` pero faltaba sincronizarlo en `pacientes_usuarios`
+                pac_rows = conn.execute(
+                    "SELECT id, telefono FROM pacientes WHERE LOWER(TRIM(COALESCE(email, ''))) = ?",
+                    (id_email,),
+                ).fetchall()
+                found = []
+                seen_ids = set()
+                for pr in pac_rows:
+                    p_digits = "".join(filter(str.isdigit, str(pr["telefono"] or "")))
+                    p_last10 = p_digits[-10:] if len(p_digits) >= 10 else ""
+                    cand = conn.execute(
+                        f"""
+                        SELECT * FROM pacientes_usuarios
+                        WHERE {act_clause} (
+                            id = ?
+                            OR ({norm_tel_sql} = ? AND ? != '')
+                            OR (LENGTH({norm_tel_sql}) >= 10 AND SUBSTR({norm_tel_sql}, -10) = ? AND ? != '')
+                        )
+                        """,
+                        (pr["id"], p_digits, p_digits, p_last10, p_last10),
+                    ).fetchall()
+                    for c in cand:
+                        if c["id"] not in seen_ids:
+                            seen_ids.add(c["id"])
+                            found.append(c)
+                return found
+
+            return conn.execute(
+                f"""
+                SELECT * FROM pacientes_usuarios
+                WHERE {act_clause} (
+                    TRIM(COALESCE(telefono, '')) = ?
+                    OR ({norm_tel_sql} = ? AND ? != '')
+                    OR (LENGTH({norm_tel_sql}) >= 10 AND SUBSTR({norm_tel_sql}, -10) = ? AND ? != '')
+                    OR TRIM(COALESCE(cedula, '')) = ?
+                    OR ({norm_ced_sql} = ? AND ? != '')
+                )
+                """,
+                (id_raw, id_digits, id_digits, id_last10, id_last10, id_raw, id_digits, id_digits),
+            ).fetchall()
 
         hashed = hash_password(clave_clean)
 
         with self._get_connection() as conn:
-
-            query = """
-
-                SELECT * FROM pacientes_usuarios
-
-                WHERE activo = 1 AND (
-
-                    telefono = ? OR REPLACE(REPLACE(telefono, '-', ''), ' ', '') = ?
-
-                    OR cedula = ? OR LOWER(email) = LOWER(?)
-
-                )
-
-            """
-
-            rows = conn.execute(query, (id_raw, id_clean or id_raw, id_raw, id_raw)).fetchall()
-
+            rows = _find_rows(conn, active_only=True)
             if not rows:
-
-                raise ValueError("Paciente no encontrado. Verifique sus datos o regstrese como nuevo paciente.")
-
-
+                inactive_rows = _find_rows(conn, active_only=False)
+                if inactive_rows:
+                    raise ValueError("Esta cuenta de paciente está desactivada. Comuníquese con la farmacia.")
+                raise ValueError("Paciente no encontrado. Verifique su correo, teléfono o cédula, o regístrese como nuevo paciente.")
 
             matched = None
-
             for row in rows:
-
                 if row["clave_hash"] == hashed:
-
                     matched = row
-
                     break
 
-
-
             if not matched:
-
                 raise ValueError("Clave de acceso incorrecta para este paciente.")
-
-
 
             now_iso = datetime.now().isoformat()
             try:
-                conn.execute("UPDATE pacientes_usuarios SET ultimo_acceso = ? WHERE id = ?", (now_iso, matched["id"]))
+                if is_email and not str(matched["email"] or "").strip():
+                    conn.execute(
+                        "UPDATE pacientes_usuarios SET ultimo_acceso = ?, email = ? WHERE id = ?",
+                        (now_iso, id_email, matched["id"]),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE pacientes_usuarios SET ultimo_acceso = ? WHERE id = ?",
+                        (now_iso, matched["id"]),
+                    )
             except Exception:
                 pass
             try:
@@ -6392,90 +6754,79 @@ class DatabaseManager:
             except Exception:
                 pass
             d = dict(matched)
+            if is_email and not str(d.get("email") or "").strip():
+                d["email"] = id_email
             d.pop("clave_hash", None)
             d["ultimo_acceso"] = now_iso
             return d
 
-
-
     def register_patient(self, data: Dict[str, Any]) -> Dict[str, Any]:
-
         """
-
-        Registra un nuevo paciente con su clave de acceso cifrada.
-
+        Registra un nuevo paciente con su clave de acceso cifrada y datos normalizados.
         """
-
         nombre = str(data.get("nombre_completo", "")).strip()
-
-        telefono = str(data.get("telefono", "")).strip()
-
-        cedula = str(data.get("cedula", "")).strip()
-
-        email = str(data.get("email", "")).strip()
-
+        telefono_raw = str(data.get("telefono", "")).strip()
+        cedula_raw = str(data.get("cedula", "")).strip()
+        email = str(data.get("email", "")).strip().lower()
         clave = str(data.get("clave_acceso", "")).strip()
-
         direccion = str(data.get("direccion_frecuente", "")).strip()
 
+        if not nombre or not telefono_raw or not clave:
+            raise ValueError("Nombre completo, teléfono móvil y clave de acceso son requeridos.")
 
+        tel_digits = "".join(filter(str.isdigit, telefono_raw))
+        tel_last10 = tel_digits[-10:] if len(tel_digits) >= 10 else ""
+        telefono = tel_digits if len(tel_digits) >= 7 else telefono_raw
 
-        if not nombre or not telefono or not clave:
-
-            raise ValueError("Nombre completo, telfono mvil y clave de acceso son requeridos.")
-
-
+        ced_digits = "".join(filter(str.isdigit, cedula_raw))
+        cedula = ced_digits if ced_digits else cedula_raw
 
         hashed = hash_password(clave)
-
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-
+        norm_tel_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefono, ''), '-', ''), ' ', ''), '(', ''), ')', ''), '+', ''), '.', '')"
+        norm_ced_sql = "REPLACE(REPLACE(REPLACE(COALESCE(cedula, ''), '-', ''), ' ', ''), '.', '')"
 
         with self._get_connection() as conn:
-
             existing = conn.execute(
-
-                "SELECT id FROM pacientes_usuarios WHERE telefono = ?",
-
-                (telefono,)
-
+                f"""
+                SELECT id FROM pacientes_usuarios
+                WHERE TRIM(COALESCE(telefono, '')) = ?
+                   OR ({norm_tel_sql} = ? AND ? != '')
+                   OR (LENGTH({norm_tel_sql}) >= 10 AND SUBSTR({norm_tel_sql}, -10) = ? AND ? != '')
+                """,
+                (telefono_raw, tel_digits, tel_digits, tel_last10, tel_last10),
             ).fetchone()
 
             if existing:
-
                 raise ValueError("Ya existe una cuenta de paciente registrada con este número de teléfono.")
 
             if email:
                 existing_em = conn.execute(
-                    "SELECT id FROM pacientes_usuarios WHERE LOWER(email) = LOWER(?)",
+                    "SELECT id FROM pacientes_usuarios WHERE LOWER(TRIM(COALESCE(email, ''))) = ?",
                     (email,),
                 ).fetchone()
                 if existing_em:
                     raise ValueError("Ya existe una cuenta de paciente registrada con este correo electrónico.")
 
-
+            if ced_digits:
+                existing_ced = conn.execute(
+                    f"SELECT id FROM pacientes_usuarios WHERE {norm_ced_sql} = ?",
+                    (ced_digits,),
+                ).fetchone()
+                if existing_ced:
+                    raise ValueError("Ya existe una cuenta de paciente registrada con esta cédula.")
 
             cur = conn.execute(
-
                 """
-
                 INSERT INTO pacientes_usuarios (
-
                     nombre_completo, telefono, cedula, email, clave_hash, pista_clave,
-
                     direccion_frecuente, fecha_registro
-
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-
                 """,
-
-                (nombre, telefono, cedula, email, hashed, clave, direccion, now_str)
-
+                (nombre, telefono, cedula, email, hashed, "", direccion, now_str),
             )
 
             patient_id = cur.lastrowid
-
             created = conn.execute("SELECT * FROM pacientes_usuarios WHERE id = ?", (patient_id,)).fetchone()
 
             d = dict(created)
@@ -6483,6 +6834,208 @@ class DatabaseManager:
             d.pop("clave_hash", None)
 
             return d
+
+    def update_patient_account(
+        self,
+        patient_id: int,
+        data: Dict[str, Any],
+        jwt_telefono: str = "",
+    ) -> Dict[str, Any]:
+        """Actualiza los datos de la cuenta del paciente autenticado (nombre, teléfono, correo, cédula, dirección y contraseña opcional)."""
+        norm_tel_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefono, ''), '-', ''), ' ', ''), '(', ''), ')', ''), '+', ''), '.', '')"
+        norm_ced_sql = "REPLACE(REPLACE(REPLACE(COALESCE(cedula, ''), '-', ''), ' ', ''), '.', '')"
+
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM pacientes_usuarios WHERE id = ? AND activo = 1 LIMIT 1",
+                (int(patient_id),),
+            ).fetchone()
+            if not row and jwt_telefono:
+                jt_digits = "".join(filter(str.isdigit, str(jwt_telefono)))
+                if jt_digits:
+                    row = conn.execute(
+                        f"SELECT * FROM pacientes_usuarios WHERE {norm_tel_sql} = ? AND activo = 1 LIMIT 1",
+                        (jt_digits,),
+                    ).fetchone()
+            if not row:
+                raise ValueError("Cuenta de paciente no encontrada o inactiva.")
+
+            uid = int(row["id"])
+            old_tel = str(row["telefono"] or "").strip()
+            old_tel_digits = "".join(filter(str.isdigit, old_tel))
+            old_email = str(row["email"] or "").strip().lower()
+
+            nombre = str(data.get("nombre_completo", row["nombre_completo"]) or "").strip()
+            tel_raw = str(data.get("telefono", old_tel) or "").strip()
+            email = str(data.get("email", old_email) or "").strip().lower()
+            ced_raw = str(data.get("cedula", row["cedula"] or "") or "").strip()
+            direccion = str(data.get("direccion_frecuente", row["direccion_frecuente"] or "") or "").strip()
+            clave_actual = str(data.get("clave_actual", "") or "").strip()
+            nueva_clave = str(data.get("nueva_clave", "") or "").strip()
+
+            if not nombre:
+                raise ValueError("El nombre completo es obligatorio.")
+            if not tel_raw:
+                raise ValueError("El número de teléfono es obligatorio.")
+            if email and "@" not in email:
+                raise ValueError("Ingresa un correo electrónico válido.")
+
+            tel_digits = "".join(filter(str.isdigit, tel_raw))
+            tel_last10 = tel_digits[-10:] if len(tel_digits) >= 10 else ""
+            telefono = tel_digits if len(tel_digits) >= 7 else tel_raw
+
+            ced_digits = "".join(filter(str.isdigit, ced_raw))
+            cedula = ced_digits if ced_digits else ced_raw
+
+            dup_tel = conn.execute(
+                f"""
+                SELECT id FROM pacientes_usuarios
+                WHERE id != ? AND (
+                    TRIM(COALESCE(telefono, '')) = ?
+                    OR ({norm_tel_sql} = ? AND ? != '')
+                    OR (LENGTH({norm_tel_sql}) >= 10 AND SUBSTR({norm_tel_sql}, -10) = ? AND ? != '')
+                )
+                LIMIT 1
+                """,
+                (uid, tel_raw, tel_digits, tel_digits, tel_last10, tel_last10),
+            ).fetchone()
+            if dup_tel:
+                raise ValueError("Ese número de teléfono ya está registrado en otra cuenta.")
+
+            if email:
+                dup_em = conn.execute(
+                    "SELECT id FROM pacientes_usuarios WHERE id != ? AND LOWER(TRIM(COALESCE(email, ''))) = ? LIMIT 1",
+                    (uid, email),
+                ).fetchone()
+                if dup_em:
+                    raise ValueError("Ese correo electrónico ya está registrado en otra cuenta.")
+
+            if ced_digits:
+                dup_ced = conn.execute(
+                    f"SELECT id FROM pacientes_usuarios WHERE id != ? AND {norm_ced_sql} = ? LIMIT 1",
+                    (uid, ced_digits),
+                ).fetchone()
+                if dup_ced:
+                    raise ValueError("Esa cédula ya está registrada en otra cuenta.")
+
+            new_hash = row["clave_hash"]
+            if nueva_clave:
+                if len(nueva_clave) < 4:
+                    raise ValueError("La nueva contraseña debe tener al menos 4 caracteres.")
+                if not clave_actual or hash_password(clave_actual) != row["clave_hash"]:
+                    raise ValueError("Para cambiar tu contraseña debes ingresar tu contraseña actual correcta.")
+                new_hash = hash_password(nueva_clave)
+
+            conn.execute(
+                """
+                UPDATE pacientes_usuarios
+                SET nombre_completo = ?, telefono = ?, cedula = ?, email = ?,
+                    direccion_frecuente = ?, clave_hash = ?, pista_clave = ''
+                WHERE id = ?
+                """,
+                (nombre, telefono, cedula, email, direccion, new_hash, uid),
+            )
+
+            try:
+                pac_row = conn.execute(
+                    f"SELECT id FROM pacientes WHERE id = ? OR ({norm_tel_sql} = ? AND ? != '') LIMIT 1",
+                    (uid, old_tel_digits, old_tel_digits),
+                ).fetchone()
+                if pac_row:
+                    conn.execute(
+                        """
+                        UPDATE pacientes
+                        SET nombre_completo = ?, telefono = ?, cedula = ?, email = ?,
+                            contacto_whatsapp = ?, direccion_frecuente = ?, clave_hash = ?
+                        WHERE id = ?
+                        """,
+                        (nombre, telefono, cedula, email, telefono, direccion, new_hash, pac_row["id"]),
+                    )
+            except Exception:
+                pass
+
+            if old_tel_digits and tel_digits and old_tel_digits != tel_digits:
+                for tbl_col in (("pacientes_cronicos", "cliente_telefono"), ("loyalty_members", "patient_phone")):
+                    try:
+                        conn.execute(
+                            f"""
+                            UPDATE {tbl_col[0]}
+                            SET {tbl_col[1]} = ?
+                            WHERE REPLACE(REPLACE(REPLACE(REPLACE(COALESCE({tbl_col[1]}, ''), '-', ''), ' ', ''), '(', ''), ')', '') = ?
+                            """,
+                            (telefono, old_tel_digits),
+                        )
+                    except Exception:
+                        pass
+
+            updated = conn.execute("SELECT * FROM pacientes_usuarios WHERE id = ?", (uid,)).fetchone()
+            out = dict(updated)
+            out.pop("clave_hash", None)
+            out.pop("pista_clave", None)
+            return out
+
+    def delete_own_patient_account(
+        self,
+        patient_id: int,
+        clave_actual: str,
+        jwt_telefono: str = "",
+    ) -> Dict[str, Any]:
+        """Permite al paciente autenticado borrar permanentemente su propia cuenta confirmando su contraseña."""
+        pwd = str(clave_actual or "").strip()
+        if not pwd:
+            raise ValueError("Debes ingresar tu contraseña actual para confirmar la eliminación de tu cuenta.")
+
+        norm_tel_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefono, ''), '-', ''), ' ', ''), '(', ''), ')', ''), '+', ''), '.', '')"
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM pacientes_usuarios WHERE id = ? AND activo = 1 LIMIT 1",
+                (int(patient_id),),
+            ).fetchone()
+            if not row and jwt_telefono:
+                jt_digits = "".join(filter(str.isdigit, str(jwt_telefono)))
+                if jt_digits:
+                    row = conn.execute(
+                        f"SELECT * FROM pacientes_usuarios WHERE {norm_tel_sql} = ? AND activo = 1 LIMIT 1",
+                        (jt_digits,),
+                    ).fetchone()
+            if not row:
+                raise ValueError("Cuenta de paciente no encontrada.")
+
+            if row["clave_hash"] != hash_password(pwd):
+                raise ValueError("Contraseña incorrecta. No se eliminó la cuenta.")
+
+            uid = int(row["id"])
+            tel_digits = "".join(filter(str.isdigit, str(row["telefono"] or "")))
+            em = str(row["email"] or "").strip().lower()
+
+            conn.execute("DELETE FROM pacientes_usuarios WHERE id = ?", (uid,))
+            conn.execute(
+                f"DELETE FROM pacientes WHERE id = ? OR ({norm_tel_sql} = ? AND ? != '')",
+                (uid, tel_digits, tel_digits),
+            )
+            if em:
+                try:
+                    conn.execute("DELETE FROM pacientes_reset_codes WHERE LOWER(TRIM(email)) = ?", (em,))
+                except Exception:
+                    pass
+            if tel_digits:
+                try:
+                    conn.execute(
+                        "DELETE FROM pacientes_cronicos WHERE REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(cliente_telefono, ''), '-', ''), ' ', ''), '(', ''), ')', '') = ?",
+                        (tel_digits,),
+                    )
+                except Exception:
+                    pass
+            try:
+                conn.execute("DELETE FROM historial_antropometrico_vitales WHERE paciente_id = ?", (uid,))
+            except Exception:
+                pass
+            try:
+                conn.execute("DELETE FROM pacientes_alergias WHERE paciente_id = ?", (uid,))
+            except Exception:
+                pass
+
+        return {"ok": True, "message": "Tu cuenta ha sido eliminada permanentemente."}
 
 
 
@@ -8267,7 +8820,7 @@ class DatabaseManager:
 
 
     # =========================================================================
-    # GESTIÓN DE QUEJAS Y RECLAMOS DE CLIENTES ASISTIDAS POR IA
+    # GESTIÓN DE QUEJAS Y RECLAMOS DE CLIENTES
     # =========================================================================
 
     def create_customer_complaint(self, farmacia_id: int, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -8378,14 +8931,31 @@ class DatabaseManager:
         if not raw_ced and not clean_digits:
             return []
         with self._get_connection(farmacia_id=fid) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS pacientes_alergias (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    farmacia_id INTEGER NOT NULL DEFAULT 1,
+                    paciente_cedula TEXT NOT NULL DEFAULT '',
+                    paciente_nombre TEXT NOT NULL DEFAULT '',
+                    paciente_telefono TEXT NOT NULL DEFAULT '',
+                    alergia_tipo TEXT NOT NULL DEFAULT 'OTRA',
+                    descripcion_alergia TEXT NOT NULL DEFAULT '',
+                    reaccion_severidad TEXT NOT NULL DEFAULT 'SEVERA / ANAFILAXIS',
+                    sintomas TEXT NOT NULL DEFAULT '',
+                    fecha_registro TEXT NOT NULL DEFAULT '',
+                    activo INTEGER NOT NULL DEFAULT 1
+                );
+            """)
             rows = conn.execute("""
                 SELECT * FROM pacientes_alergias
                 WHERE farmacia_id = ? AND activo = 1 AND (
                     REPLACE(REPLACE(paciente_cedula, '-', ''), ' ', '') = ?
+                    OR REPLACE(REPLACE(paciente_telefono, '-', ''), ' ', '') = ?
                     OR paciente_cedula LIKE ?
+                    OR paciente_telefono LIKE ?
                 )
                 ORDER BY id ASC
-            """, (fid, clean_digits or raw_ced, f"%{clean_digits or raw_ced}%")).fetchall()
+            """, (fid, clean_digits or raw_ced, clean_digits or raw_ced, f"%{clean_digits or raw_ced}%", f"%{clean_digits or raw_ced}%")).fetchall()
             return [dict(r) for r in rows]
 
     def save_patient_allergy(self, farmacia_id: int, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -8395,16 +8965,31 @@ class DatabaseManager:
                 fid = 1
         except (ValueError, TypeError):
             fid = 1
-        cedula = str(data.get("paciente_cedula", "")).strip()
-        nombre = str(data.get("paciente_nombre", "Paciente")).strip()
-        telefono = str(data.get("paciente_telefono", "")).strip()
-        alergia_tipo = str(data.get("alergia_tipo", "OTRA")).strip().upper()
-        descripcion = str(data.get("descripcion_alergia", "")).strip()
-        severidad = str(data.get("reaccion_severidad", "SEVERA / ANAFILAXIS")).strip()
+        cedula = str(data.get("paciente_cedula", data.get("cedula", ""))).strip()
+        nombre = str(data.get("paciente_nombre", data.get("cliente_nombre", "Paciente"))).strip()
+        telefono = str(data.get("paciente_telefono", data.get("cliente_telefono", data.get("telefono", "")))).strip()
+        alergia_tipo = str(data.get("alergia_tipo", data.get("alergia", "OTRA"))).strip().upper()
+        descripcion = str(data.get("descripcion_alergia", data.get("principio_alergeno", alergia_tipo))).strip()
+        severidad = str(data.get("reaccion_severidad", data.get("severidad", "SEVERA / ANAFILAXIS"))).strip()
         sintomas = str(data.get("sintomas", "Reacción adversa severa")).strip()
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         with self._get_connection(farmacia_id=fid) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS pacientes_alergias (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    farmacia_id INTEGER NOT NULL DEFAULT 1,
+                    paciente_cedula TEXT NOT NULL DEFAULT '',
+                    paciente_nombre TEXT NOT NULL DEFAULT '',
+                    paciente_telefono TEXT NOT NULL DEFAULT '',
+                    alergia_tipo TEXT NOT NULL DEFAULT 'OTRA',
+                    descripcion_alergia TEXT NOT NULL DEFAULT '',
+                    reaccion_severidad TEXT NOT NULL DEFAULT 'SEVERA / ANAFILAXIS',
+                    sintomas TEXT NOT NULL DEFAULT '',
+                    fecha_registro TEXT NOT NULL DEFAULT '',
+                    activo INTEGER NOT NULL DEFAULT 1
+                );
+            """)
             cur = conn.execute("""
                 INSERT INTO pacientes_alergias (
                     farmacia_id, paciente_cedula, paciente_nombre, paciente_telefono,
@@ -8530,7 +9115,7 @@ class DatabaseManager:
 
         tasa_usd = 60.00
         fondo_dop = 3000.00
-        fondo_usd = 50.00
+        fondo_usd = 0.00
 
         with self._get_connection(farmacia_id=fid) as conn:
             try:
@@ -8538,7 +9123,7 @@ class DatabaseManager:
                 CREATE TABLE IF NOT EXISTS caja_config_turno (
                     farmacia_id INTEGER PRIMARY KEY,
                     fondo_inicial_dop REAL NOT NULL DEFAULT 3000.0,
-                    fondo_inicial_usd REAL NOT NULL DEFAULT 50.0,
+                    fondo_inicial_usd REAL NOT NULL DEFAULT 0.0,
                     tasa_cambio_usd REAL NOT NULL DEFAULT 60.0,
                     actualizado_por TEXT DEFAULT '',
                     fecha_actualizacion TEXT DEFAULT ''
@@ -8590,6 +9175,8 @@ class DatabaseManager:
                     ventas_tarjeta_dop += tot
                 elif "TRANSFERENCIA" in mp or "DEPOSITO" in mp:
                     ventas_transferencia_dop += tot
+                elif "FIADO" in mp or "CREDITO" in mp:
+                    continue
                 elif "USD" in mp or "DOLARES" in mp or "DÓLARES" in mp:
                     # Si la transacción fue registrada en USD
                     ventas_efectivo_usd += tot / tasa_usd
@@ -8682,7 +9269,7 @@ class DatabaseManager:
             CREATE TABLE IF NOT EXISTS caja_config_turno (
                 farmacia_id INTEGER PRIMARY KEY,
                 fondo_inicial_dop REAL NOT NULL DEFAULT 3000.0,
-                fondo_inicial_usd REAL NOT NULL DEFAULT 50.0,
+                fondo_inicial_usd REAL NOT NULL DEFAULT 0.0,
                 tasa_cambio_usd REAL NOT NULL DEFAULT 60.0,
                 actualizado_por TEXT DEFAULT '',
                 fecha_actualizacion TEXT DEFAULT ''
@@ -8997,7 +9584,7 @@ class DatabaseManager:
 
             add_line(sep_sub, "CENTER")
             add_line("¡Gracias por su compra en Davalsi!", "CENTER")
-            add_line("🩺 FarmaIA: Verificación y Seguridad Clínica", "CENTER")
+            add_line("🩺 Farmacia Davalsi: Seguridad Clínica", "CENTER")
 
         add_line("------------------------------", "CENTER")
         buf.extend(CUT)
@@ -9012,7 +9599,7 @@ class DatabaseManager:
         }
 
     # =========================================================================
-    # 14. ASISTENTE DE REABASTECIMIENTO A DROGUERÍAS (IA)
+    # 14. REABASTECIMIENTO Y PEDIDOS A DROGUERÍAS
     # =========================================================================
     def get_droguerias_restock_report(
         self,
@@ -9106,7 +9693,7 @@ class DatabaseManager:
                 # Ajuste a cajas/blísteres según empaque secundario
                 u_blister = max(1, int(p.get("unidades_por_blister") or 1))
                 b_caja = max(1, int(p.get("blisters_por_caja") or 1))
-                u_caja = max(1, u_blister * b_caja)
+                u_caja = InventoryMathEngine.resolve_units_per_box(u_blister, b_caja, p.get("unidades_por_caja"))
 
                 cajas_pedir = math.ceil(cant_sugerida_min / u_caja) if u_caja > 1 else cant_sugerida_min
                 unidades_totales_pedido = cajas_pedir * u_caja if u_caja > 1 else cajas_pedir
@@ -9179,7 +9766,7 @@ class DatabaseManager:
         output.write("\ufeff")
 
         writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
-        writer.writerow(["FARMACIA DAVALSI - ORDEN DE COMPRA SUGERIDA POR INTELIGENCIA ARTIFICIAL"])
+        writer.writerow(["FARMACIA DAVALSI - ORDEN DE COMPRA Y REABASTECIMIENTO"])
         writer.writerow(["Fecha de Generación:", datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "Cobertura Días:", dias_cobertura])
         writer.writerow([])
         writer.writerow([
@@ -9368,7 +9955,7 @@ class DatabaseManager:
 
 
     # =========================================================================
-    # CAPA RELACIONAL CLÍNICA Y MULTI-CLIENTE (REGLAS ESTRICTAS DE IA Y SEGURIDAD)
+    # CAPA RELACIONAL CLÍNICA Y MULTI-CLIENTE (REGLAS DE SEGURIDAD)
     # =========================================================================
 
     @staticmethod
@@ -9469,8 +10056,27 @@ class DatabaseManager:
 
         clave_h = hash_password(clave)
 
+        tel_digits = "".join(filter(str.isdigit, tel_raw))
+        tel_last10 = tel_digits[-10:] if len(tel_digits) >= 10 else ""
+        tel_norm = tel_digits if len(tel_digits) >= 7 else tel_raw
+        norm_tel_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefono, ''), '-', ''), ' ', ''), '(', ''), ')', ''), '+', ''), '.', '')"
+
         with self._get_connection() as conn:
-            row = conn.execute("SELECT * FROM pacientes WHERE telefono = ?", (tel_raw,)).fetchone()
+            row = conn.execute(
+                f"""
+                SELECT * FROM pacientes
+                WHERE TRIM(COALESCE(telefono, '')) = ?
+                   OR ({norm_tel_sql} = ? AND ? != '')
+                   OR (LENGTH({norm_tel_sql}) >= 10 AND SUBSTR({norm_tel_sql}, -10) = ? AND ? != '')
+                ORDER BY id ASC LIMIT 1
+                """,
+                (tel_raw, tel_digits, tel_digits, tel_last10, tel_last10),
+            ).fetchone()
+            if not row and email:
+                row = conn.execute(
+                    "SELECT * FROM pacientes WHERE LOWER(TRIM(COALESCE(email, ''))) = ? ORDER BY id ASC LIMIT 1",
+                    (email,),
+                ).fetchone()
             if row:
                 conn.execute(
                     """
@@ -9496,7 +10102,7 @@ class DatabaseManager:
                         direccion_frecuente, fecha_registro, activo
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                     """,
-                    (nombre, tel_raw, cedula, email, clave_h, condiciones, alergias, whatsapp, direccion, now_str)
+                    (nombre, tel_norm, cedula, email, clave_h, condiciones, alergias, whatsapp, direccion, now_str)
                 )
                 pac_id = cur.lastrowid
 
@@ -9508,8 +10114,18 @@ class DatabaseManager:
                         id, nombre_completo, telefono, cedula, email, clave_hash, direccion_frecuente, fecha_registro, activo
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
                     """,
-                    (pac_id, nombre, tel_raw, cedula, email, clave_h, direccion, now_str)
+                    (pac_id, nombre, tel_norm, cedula, email, clave_h, direccion, now_str)
                 )
+                if email:
+                    conn.execute(
+                        f"""
+                        UPDATE pacientes_usuarios
+                        SET email = ?
+                        WHERE (id = ? OR ({norm_tel_sql} = ? AND ? != ''))
+                          AND TRIM(COALESCE(email, '')) = ''
+                        """,
+                        (email, pac_id, tel_digits, tel_digits),
+                    )
             except Exception:
                 pass
 
@@ -10906,10 +11522,12 @@ class DatabaseManager:
 
     def create_backup_zip(self, farmacia_id: int = 1) -> Tuple[bytes, str, Dict[str, Any]]:
         """
-        Genera un ZIP con:
-        - Copia exacta de la base de datos SQLite de la farmacia (inventario, ventas, cierres, deudores, etc.)
-        - inventario.csv (abre en Excel)
-        - ventas_del_dia.csv y detalle_ventas_del_dia.csv
+        Genera un respaldo COMPLETO (v2) en formato ZIP con:
+        - base_datos/farmasys_master.db (directorio de farmacias, dueños y cuentas de pacientes App)
+        - base_datos/tenants/<sucursal>.db (todas las sucursales: inventario, ventas, cierres, deudores, crónicos, recetas, WhatsApp)
+        - base_datos/farmacia_davalsi.db (si existe)
+        - manifest_backup.json (metadatos para restauración en 1 clic)
+        - inventario.csv, ventas_del_dia.csv y detalle_ventas_del_dia.csv (abren en Excel)
         - LEEME_RESTAURAR.txt
         """
         import io
@@ -10918,12 +11536,61 @@ class DatabaseManager:
         now = datetime.now()
         stamp = now.strftime("%Y%m%d_%H%M%S")
         src_path = self._resolve_db_path(fid)
-        stats: Dict[str, Any] = {"productos": 0, "ventas_hoy": 0, "db_archivo": os.path.basename(src_path)}
+        stats: Dict[str, Any] = {
+            "productos": 0,
+            "ventas_hoy": 0,
+            "farmacias": 0,
+            "pacientes_app": 0,
+            "db_archivo": os.path.basename(src_path),
+            "archivos_db": [],
+        }
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(f"base_datos/{os.path.basename(src_path)}", self._sqlite_snapshot_bytes(src_path))
+            # 1. Base de datos maestra (farmacias, dueños y pacientes App)
+            if os.path.isfile(self.master_db_path):
+                zf.writestr("base_datos/farmasys_master.db", self._sqlite_snapshot_bytes(self.master_db_path))
+                stats["archivos_db"].append("base_datos/farmasys_master.db")
+                try:
+                    with self._get_connection() as mconn:
+                        r_f = mconn.execute("SELECT COUNT(*) FROM farmacias_directorio WHERE activa = 1").fetchone()
+                        stats["farmacias"] = int(r_f[0]) if r_f else 0
+                        try:
+                            r_p = mconn.execute("SELECT COUNT(*) FROM pacientes_usuarios WHERE activo = 1").fetchone()
+                            stats["pacientes_app"] = int(r_p[0]) if r_p else 0
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
 
+            # 2. Todas las bases de datos de sucursales (tenants/*.db)
+            tenant_added = False
+            if os.path.isdir(self.tenants_dir):
+                for fname in sorted(os.listdir(self.tenants_dir)):
+                    if not fname.endswith(".db"):
+                        continue
+                    tpath = os.path.join(self.tenants_dir, fname)
+                    if os.path.isfile(tpath) and os.path.getsize(tpath) > 0:
+                        arc = f"base_datos/tenants/{fname}"
+                        zf.writestr(arc, self._sqlite_snapshot_bytes(tpath))
+                        stats["archivos_db"].append(arc)
+                        tenant_added = True
+
+            # 3. Base principal / legado si existe y no estaba ya incluida
+            if os.path.isfile(self.db_path) and os.path.getsize(self.db_path) > 0:
+                arc_main = f"base_datos/{os.path.basename(self.db_path)}"
+                if arc_main not in stats["archivos_db"]:
+                    zf.writestr(arc_main, self._sqlite_snapshot_bytes(self.db_path))
+                    stats["archivos_db"].append(arc_main)
+
+            # Si el archivo resuelto de esta farmacia no estaba aún en el ZIP, incluirlo
+            if not tenant_added and os.path.isfile(src_path) and os.path.getsize(src_path) > 0:
+                arc_src = f"base_datos/{os.path.basename(src_path)}"
+                if arc_src not in stats["archivos_db"]:
+                    zf.writestr(arc_src, self._sqlite_snapshot_bytes(src_path))
+                    stats["archivos_db"].append(arc_src)
+
+            # 4. Reportes CSV legibles en Excel de la sucursal activa
             with self._get_connection(farmacia_id=fid) as conn:
                 try:
                     prods = conn.execute("""
@@ -10957,20 +11624,242 @@ class DatabaseManager:
                 except Exception as e:
                     zf.writestr("ventas_ERROR.txt", str(e))
 
+            manifest = {
+                "version": 2,
+                "sistema": "FarmaSys POS",
+                "fecha": now.strftime("%Y-%m-%d %H:%M:%S"),
+                "farmacia_id": fid,
+                "farmacias": stats["farmacias"],
+                "pacientes_app": stats["pacientes_app"],
+                "productos": stats["productos"],
+                "ventas_hoy": stats["ventas_hoy"],
+                "archivos_db": stats["archivos_db"],
+            }
+            zf.writestr("manifest_backup.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+
             zf.writestr("LEEME_RESTAURAR.txt", (
-                "RESPALDO FARMACIA DAVALSI\n"
+                "RESPALDO COMPLETO FARMASYS POS (v2)\n"
                 f"Fecha: {now.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                f"Farmacia ID: {fid}\n"
-                f"Productos: {stats['productos']} | Ventas del dia: {stats['ventas_hoy']}\n\n"
-                "COMO RESTAURAR:\n"
-                "1. Detenga el servidor (server.py).\n"
-                f"2. Copie base_datos/{stats['db_archivo']} sobre el archivo del mismo nombre en farmacia-davalsi/data o farmacia-davalsi/data/tenants.\n"
-                "3. Inicie nuevamente el servidor.\n\n"
+                f"Farmacias: {stats['farmacias']} | Pacientes App: {stats['pacientes_app']}\n"
+                f"Productos (sucursal {fid}): {stats['productos']} | Ventas de hoy: {stats['ventas_hoy']}\n\n"
+                "COMO RESTAURAR EN 1 CLIC (RENDER O PC LOCAL):\n"
+                "1. Abra /sistema en el navegador.\n"
+                "2. En la pantalla inicial o en Configuracion -> Respaldo, pulse 'Restaurar Respaldo (.zip)'.\n"
+                "3. Seleccione este archivo .zip y confirme. En segundos volveran todas sus farmacias, usuarios, inventario, ventas y clientes.\n\n"
                 "Los archivos .csv se pueden abrir directamente en Excel.\n"
             ))
 
-        filename = f"Respaldo_Farmacia_Davalsi_{fid}_{stamp}.zip"
+        filename = f"Respaldo_Completo_FarmaSys_{stamp}.zip"
         return buf.getvalue(), filename, stats
+
+    def _validate_and_restore_sqlite_bytes(self, db_bytes: bytes, target_path: str) -> None:
+        """Valida integridad SQLite (cabecera + PRAGMA quick_check) y restaura en caliente de forma atómica."""
+        import tempfile
+
+        if not db_bytes or len(db_bytes) < 100 or not db_bytes.startswith(b"SQLite format 3\x00"):
+            raise ValueError(f"El archivo '{os.path.basename(target_path)}' no es una base de datos SQLite válida.")
+
+        fd, tmp_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            with open(tmp_path, "wb") as f:
+                f.write(db_bytes)
+
+            # Verificar integridad SQLite antes de tocar destino
+            chk_conn = sqlite3.connect(tmp_path, timeout=10.0)
+            try:
+                qc = chk_conn.execute("PRAGMA quick_check").fetchone()
+                if not qc or str(qc[0]).lower() != "ok":
+                    raise ValueError(f"La base de datos '{os.path.basename(target_path)}' está dañada ({qc}).")
+            finally:
+                chk_conn.close()
+
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            src = sqlite3.connect(tmp_path, timeout=15.0)
+            dst = sqlite3.connect(target_path, timeout=15.0)
+            try:
+                src.backup(dst)
+                dst.commit()
+            finally:
+                dst.close()
+                src.close()
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+    def restore_backup_zip(self, zip_bytes: bytes) -> Dict[str, Any]:
+        """
+        Restaura un respaldo completo (.zip) generado por create_backup_zip():
+        - Valida formato ZIP, seguridad de rutas (anti Zip-Slip) e integridad SQLite de cada .db.
+        - Guarda una copia de seguridad automática previa si ya existen farmacias.
+        - Restaura farmasys_master.db, tenants/*.db y farmacia_davalsi.db.
+        - Re-ejecuta _init_schema() para compatibilidad con actualizaciones recientes del código.
+        """
+        import io
+        import zipfile
+
+        if not zip_bytes or len(zip_bytes) < 64:
+            raise ValueError("El archivo de respaldo está vacío o incompleto.")
+        if len(zip_bytes) > 80 * 1024 * 1024:
+            raise ValueError("El archivo de respaldo supera el límite máximo permitido (80 MB).")
+
+        buf = io.BytesIO(zip_bytes)
+        if not zipfile.is_zipfile(buf):
+            raise ValueError("El archivo seleccionado no es un respaldo .zip válido.")
+
+        buf.seek(0)
+        db_entries: List[Tuple[str, bytes]] = []
+        with zipfile.ZipFile(buf, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                norm_name = info.filename.replace("\\", "/").lstrip("/")
+                if ".." in norm_name.split("/"):
+                    raise ValueError("Archivo ZIP rechazado por contener rutas no seguras.")
+                if not norm_name.lower().endswith(".db"):
+                    continue
+                if not norm_name.startswith("base_datos/"):
+                    continue
+                if info.file_size > 80 * 1024 * 1024:
+                    raise ValueError("Una base de datos dentro del ZIP excede el límite permitido.")
+                raw_db = zf.read(info)
+                db_entries.append((norm_name, raw_db))
+
+        if not db_entries:
+            raise ValueError(
+                "El archivo .zip no contiene bases de datos válidas dentro de 'base_datos/'. "
+                "Asegúrese de subir un respaldo descargado desde FarmaSys POS."
+            )
+
+        # Respaldo de seguridad automático antes de sobrescribir si ya había farmacias activas
+        pre_backup_file = ""
+        try:
+            existing_ph = self.list_public_pharmacies()
+            if existing_ph:
+                pre_bytes, _, _ = self.create_backup_zip(int(existing_ph[0]["id"]))
+                pre_name = f"PreRestore_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+                with open(os.path.join(self.backups_dir, pre_name), "wb") as pf:
+                    pf.write(pre_bytes)
+                pre_backup_file = pre_name
+        except Exception:
+            pass
+
+        # Validar TODAS las bases antes de sobrescribir ninguna (all-or-nothing)
+        planned_targets: List[Tuple[str, bytes, str]] = []
+        for norm_name, raw_db in db_entries:
+            rel = norm_name[len("base_datos/"):]
+            parts = [p for p in rel.split("/") if p]
+            if not parts:
+                continue
+            fname = os.path.basename(parts[-1])
+            if not fname.endswith(".db") or "/" in fname or "\\" in fname:
+                continue
+            if fname == "farmasys_master.db":
+                target = self.master_db_path
+            elif len(parts) >= 2 and parts[0] == "tenants":
+                target = os.path.join(self.tenants_dir, fname)
+            elif fname == os.path.basename(self.db_path):
+                target = self.db_path
+            else:
+                # Compatibilidad con respaldos v1 (base_datos/farmacia_1_....db)
+                target = os.path.join(self.tenants_dir, fname)
+
+            if not raw_db.startswith(b"SQLite format 3\x00"):
+                raise ValueError(f"El archivo '{fname}' dentro del respaldo no es una base SQLite válida.")
+            planned_targets.append((norm_name, raw_db, target))
+
+        if not planned_targets:
+            raise ValueError("No se encontraron archivos de base de datos válidos para restaurar.")
+
+        restored_files: List[str] = []
+        for norm_name, raw_db, target in planned_targets:
+            self._validate_and_restore_sqlite_bytes(raw_db, target)
+            restored_files.append(norm_name)
+
+        # Compatibilidad hacia atrás: si el respaldo era v1 (sin farmasys_master.db), sincronizar farmacia al directorio maestro
+        has_master = any(os.path.basename(t) == "farmasys_master.db" for _, _, t in planned_targets)
+        if not has_master:
+            for _, _, target in planned_targets:
+                if os.path.dirname(target) == self.tenants_dir and os.path.isfile(target):
+                    try:
+                        with sqlite3.connect(target, timeout=10.0) as tconn:
+                            tconn.row_factory = sqlite3.Row
+                            frow = tconn.execute("SELECT * FROM farmacias ORDER BY id ASC LIMIT 1").fetchone()
+                        if frow:
+                            fdict = dict(frow)
+                            with self._get_connection() as mconn:
+                                mconn.execute(
+                                    """
+                                    INSERT OR REPLACE INTO farmacias_directorio (
+                                        id, uuid_farmacia, codigo, nombre, eslogan, ciudad_sector,
+                                        telefono, direccion, telefono_whatsapp, wa_activo, mensaje_factura,
+                                        usuario_admin, clave_hash, pista_clave_demo, rnc, banco_nombre,
+                                        banco_cuenta, horario, db_filename, activa
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                                    """,
+                                    (
+                                        int(fdict.get("id") or 1),
+                                        fdict.get("uuid_farmacia") or str(uuid.uuid4()),
+                                        fdict.get("codigo") or "FARMACIA-1",
+                                        fdict.get("nombre") or "Farmacia Restaurada",
+                                        fdict.get("eslogan") or "Sistema de Farmacia",
+                                        fdict.get("ciudad_sector") or "",
+                                        fdict.get("telefono") or "",
+                                        fdict.get("direccion") or "",
+                                        fdict.get("telefono_whatsapp") or "",
+                                        int(fdict.get("wa_activo", 1)),
+                                        fdict.get("mensaje_factura") or "¡Gracias por su compra!",
+                                        fdict.get("usuario_admin") or "admin",
+                                        fdict.get("clave_hash") or "",
+                                        fdict.get("pista_clave_demo") or "",
+                                        fdict.get("rnc") or "",
+                                        fdict.get("banco_nombre") or "",
+                                        fdict.get("banco_cuenta") or "",
+                                        fdict.get("horario") or "Lunes a Domingo · 9:00 AM - 10:00 PM",
+                                        os.path.basename(target),
+                                    ),
+                                )
+                    except Exception:
+                        pass
+
+        # Garantizar esquema actualizado tras posibles cambios de código en GitHub
+        self._init_schema()
+
+        # Recopilar estadísticas del estado restaurado
+        restored_pharmacies = self.list_public_pharmacies()
+        total_productos = 0
+        total_ventas = 0
+        for ph in restored_pharmacies:
+            try:
+                with self._get_connection(farmacia_id=int(ph["id"])) as conn:
+                    rp = conn.execute("SELECT COUNT(*) FROM productos WHERE activo = 1").fetchone()
+                    rv = conn.execute("SELECT COUNT(*) FROM transacciones").fetchone()
+                    total_productos += int(rp[0]) if rp else 0
+                    total_ventas += int(rv[0]) if rv else 0
+            except Exception:
+                pass
+
+        total_pacientes = 0
+        try:
+            with self._get_connection() as mconn:
+                rpac = mconn.execute("SELECT COUNT(*) FROM pacientes_usuarios WHERE activo = 1").fetchone()
+                total_pacientes = int(rpac[0]) if rpac else 0
+        except Exception:
+            pass
+
+        return {
+            "ok": True,
+            "message": f"Respaldo restaurado con éxito: {len(restored_pharmacies)} farmacia(s), {total_productos} producto(s), {total_ventas} venta(s) y {total_pacientes} paciente(s) App.",
+            "farmacias_restauradas": len(restored_pharmacies),
+            "farmacias": [{"id": p["id"], "codigo": p["codigo"], "nombre": p["nombre"]} for p in restored_pharmacies],
+            "total_productos": total_productos,
+            "total_ventas": total_ventas,
+            "total_pacientes_app": total_pacientes,
+            "archivos_restaurados": restored_files,
+            "respaldo_previo": pre_backup_file,
+        }
 
     def list_local_backups(self) -> List[Dict[str, Any]]:
         out = []
@@ -11424,10 +12313,9 @@ class DatabaseManager:
         """)
 
     def request_patient_password_reset(self, email: str) -> Dict[str, Any]:
-        """Genera un código de verificación de 6 dígitos y lo envía al correo del paciente (si hay SMTP configurado)."""
+        """Genera un código de verificación de 6 dígitos y lo envía al correo del paciente."""
         import random
-        import smtplib
-        from email.message import EmailMessage
+        import email_service
 
         em = str(email or "").strip().lower()
         if not em or "@" not in em:
@@ -11441,51 +12329,73 @@ class DatabaseManager:
         with self._get_connection() as conn:
             self._ensure_patient_reset_table(conn)
             pac = conn.execute(
-                "SELECT id, nombre_completo, email FROM pacientes_usuarios WHERE LOWER(email) = ? AND activo = 1 LIMIT 1",
+                "SELECT id, nombre_completo, email FROM pacientes_usuarios WHERE LOWER(TRIM(COALESCE(email, ''))) = ? AND activo = 1 LIMIT 1",
                 (em,),
             ).fetchone()
             if not pac:
+                # Respaldo: buscar si el correo está registrado en `pacientes` y sincronizarlo a `pacientes_usuarios`
+                norm_tel_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefono, ''), '-', ''), ' ', ''), '(', ''), ')', ''), '+', ''), '.', '')"
+                pac_tbl = conn.execute(
+                    "SELECT id, telefono FROM pacientes WHERE LOWER(TRIM(COALESCE(email, ''))) = ? LIMIT 1",
+                    (em,),
+                ).fetchone()
+                if pac_tbl:
+                    p_digits = "".join(filter(str.isdigit, str(pac_tbl["telefono"] or "")))
+                    p_last10 = p_digits[-10:] if len(p_digits) >= 10 else ""
+                    pac = conn.execute(
+                        f"""
+                        SELECT id, nombre_completo, email FROM pacientes_usuarios
+                        WHERE activo = 1 AND (
+                            id = ?
+                            OR ({norm_tel_sql} = ? AND ? != '')
+                            OR (LENGTH({norm_tel_sql}) >= 10 AND SUBSTR({norm_tel_sql}, -10) = ? AND ? != '')
+                        )
+                        LIMIT 1
+                        """,
+                        (pac_tbl["id"], p_digits, p_digits, p_last10, p_last10),
+                    ).fetchone()
+                    if pac and not str(pac["email"] or "").strip():
+                        conn.execute(
+                            "UPDATE pacientes_usuarios SET email = ? WHERE id = ?",
+                            (em, pac["id"]),
+                        )
+            if not pac:
                 raise ValueError("No existe ninguna cuenta de cliente registrada con ese correo electrónico.")
 
-            conn.execute("UPDATE pacientes_reset_codes SET used = 1 WHERE LOWER(email) = ?", (em,))
+            conn.execute("UPDATE pacientes_reset_codes SET used = 1 WHERE LOWER(TRIM(email)) = ?", (em,))
             conn.execute(
                 "INSERT INTO pacientes_reset_codes (email, code, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
                 (em, code, exp_str, now_str),
             )
 
-        smtp_host = os.environ.get("SMTP_HOST", "").strip()
-        smtp_port = int(os.environ.get("SMTP_PORT", "587") or 587)
-        smtp_user = os.environ.get("SMTP_USER", "").strip()
-        smtp_pass = os.environ.get("SMTP_PASS", "").strip()
-        smtp_from = os.environ.get("SMTP_FROM", smtp_user or "no-reply@farmasys.app").strip()
+        delivery = email_service.send_password_reset_email(
+            to_email=em,
+            recipient_name=str(pac["nombre_completo"] or "Paciente"),
+            code=code,
+        )
+        email_sent = bool(delivery.get("sent"))
+        provider = str(delivery.get("provider") or "none")
+        delivery_error = str(delivery.get("error") or "")
 
-        smtp_sent = False
-        if smtp_host and smtp_user and smtp_pass:
-            try:
-                msg = EmailMessage()
-                msg["Subject"] = "Código para cambiar tu contraseña - FarmaSys"
-                msg["From"] = smtp_from
-                msg["To"] = em
-                msg.set_content(
-                    f"Hola {pac['nombre_completo']},\n\n"
-                    f"Tu código de verificación para restablecer tu contraseña es: {code}\n"
-                    f"Este código expira en 15 minutos.\n\n"
-                    f"Si no solicitaste este cambio, ignora este correo."
-                )
-                with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-                    server.starttls()
-                    server.login(smtp_user, smtp_pass)
-                    server.send_message(msg)
-                smtp_sent = True
-            except Exception as e_mail:
-                print(f"[SMTP] No se pudo enviar correo a {em}: {e_mail}")
+        if not email_sent and provider != "none":
+            print(f"[EMAIL:{provider}] No se pudo enviar código a {em}: {delivery_error}")
+            raise ValueError(
+                f"El servidor de correo ({provider.upper()}) no pudo enviar el código a {em}. "
+                f"Verifica las credenciales de correo en el servidor."
+            )
 
         resp: Dict[str, Any] = {
             "ok": True,
-            "smtp_sent": smtp_sent,
-            "message": f"Código enviado a {em}." if smtp_sent else f"Código generado para {em} (SMTP no configurado en el servidor).",
+            "smtp_sent": email_sent,
+            "email_sent": email_sent,
+            "provider": provider,
+            "message": (
+                f"Código enviado a {em}. Revisa tu bandeja de entrada o carpeta de Spam."
+                if email_sent
+                else f"El servidor aún no tiene correo saliente configurado (Resend/Brevo/SMTP). Usa este código temporal para continuar:"
+            ),
         }
-        if not smtp_sent:
+        if not email_sent and provider == "none":
             resp["verification_code"] = code
         return resp
 
@@ -11503,7 +12413,7 @@ class DatabaseManager:
             row = conn.execute(
                 """
                 SELECT id, expires_at FROM pacientes_reset_codes
-                WHERE LOWER(email) = ? AND code = ? AND used = 0
+                WHERE LOWER(TRIM(email)) = ? AND code = ? AND used = 0
                 ORDER BY id DESC LIMIT 1
                 """,
                 (em, code_clean),
@@ -11514,7 +12424,7 @@ class DatabaseManager:
                 raise ValueError("El código de verificación ha expirado. Solicita uno nuevo.")
 
             conn.execute(
-                "UPDATE pacientes_usuarios SET clave_hash = ?, pista_clave = '' WHERE LOWER(email) = ?",
+                "UPDATE pacientes_usuarios SET clave_hash = ?, pista_clave = '' WHERE LOWER(TRIM(COALESCE(email, ''))) = ?",
                 (hash_password(pwd), em),
             )
             conn.execute("UPDATE pacientes_reset_codes SET used = 1 WHERE id = ?", (row["id"],))

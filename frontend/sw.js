@@ -1,18 +1,12 @@
-// Service Worker — Farmacia Davalsi PWA v3.2
-// Soporte de Carga Instantánea, Cache-First y Funcionamiento Offline de Emergencia
-const CACHE_NAME = 'farmasys-pwa-v4.2-20261120';
+// Service Worker — Farmacia Davalsi PWA v6.0
+// Estrategia Network-First: siempre muestra la última versión desplegada y cae a caché solo sin internet
+const CACHE_NAME = 'farmasys-pwa-v6.0-20261228';
 const STATIC_ASSETS = [
-  '/',
-  '/app',
-  '/index.html',
-  '/styles.css',
-  '/app.js',
   '/manifest.json',
   '/favicon.ico',
   '/farmasys.ico',
   '/icon-192.png',
-  '/icon-512.png',
-  '/farmaia_model.jpg'
+  '/icon-512.png'
 ];
 
 // 1. Instalación y Precaché de Shell
@@ -76,27 +70,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navegación HTML o Recursos Estáticos
+  // Navegación HTML o Recursos Estáticos: SIEMPRE Network-First para ver actualizaciones al instante
   event.respondWith(
-    caches.match(req).then((cachedRes) => {
-      const fetchPromise = fetch(req)
-        .then((networkRes) => {
-          if (networkRes.ok) {
-            const clone = networkRes.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          }
-          return networkRes;
-        })
-        .catch(() => {
-          // Si es navegación a /app y falla la red, devolver index.html cacheado
+    fetch(req)
+      .then((networkRes) => {
+        if (networkRes.ok && req.method === 'GET') {
+          const clone = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+        }
+        return networkRes;
+      })
+      .catch(() => {
+        return caches.match(req).then((cachedRes) => {
+          if (cachedRes) return cachedRes;
           if (req.mode === 'navigate' || url.pathname === '/app') {
             return caches.match('/app').then((fallback) => fallback || caches.match('/index.html'));
           }
-          return cachedRes;
+          return new Response('Sin conexión', { status: 503 });
         });
-
-      // Retornar caché primero si existe para carga instantánea, actualizando en segundo plano
-      return cachedRes || fetchPromise;
-    })
+      })
   );
 });
