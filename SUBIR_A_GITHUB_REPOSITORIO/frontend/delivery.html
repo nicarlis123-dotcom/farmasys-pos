@@ -32,7 +32,7 @@
             <span>FARMACIA DAVALSI</span>
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/30">REPARTIDOR</span>
           </h1>
-          <p id="courier-name-display" class="text-[11px] text-slate-400">Pedro Ramírez • Motorizado #3</p>
+          <p id="courier-name-display" class="text-[11px] text-slate-400">Repartidor Asignado • Delivery</p>
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -114,9 +114,30 @@
       }, 3500);
     }
 
+    let activeFarmaciaId = null;
+    async function getActiveFarmaciaId() {
+      if (activeFarmaciaId) return activeFarmaciaId;
+      const urlFid = new URLSearchParams(window.location.search).get('farmacia_id');
+      if (urlFid && Number(urlFid) > 0) {
+        activeFarmaciaId = Number(urlFid);
+        return activeFarmaciaId;
+      }
+      try {
+        const r = await fetch('/api/pharmacies');
+        const d = await r.json();
+        if (d.ok && d.pharmacies && d.pharmacies.length > 0) {
+          activeFarmaciaId = Number(d.pharmacies[0].id);
+          return activeFarmaciaId;
+        }
+      } catch (e) {}
+      activeFarmaciaId = 1;
+      return activeFarmaciaId;
+    }
+
     async function cargarPedidosRepartidor() {
       try {
-        const res = await fetch(`/api/delivery/pedidos-pendientes?farmacia_id=1&estado=${currentFilter}`);
+        const fid = await getActiveFarmaciaId();
+        const res = await fetch(`/api/delivery/pedidos-pendientes?farmacia_id=${fid}&estado=${currentFilter}`);
         const data = await res.json();
         if (data.ok) {
           activeOrders = data.pedidos || [];
@@ -256,15 +277,17 @@
       showToast(`🚀 Entrega en vivo iniciada para ${codigoOrden}`);
 
       // Actualizar estado en servidor a EN_CAMINO
-      fetch('/api/delivery/iniciar-entrega', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          farmacia_id: 1,
-          codigo_orden: codigoOrden,
-          latitud: 18.4746,
-          longitud: -69.9328
-        })
+      getActiveFarmaciaId().then((fid) => {
+        fetch('/api/delivery/iniciar-entrega', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            farmacia_id: fid,
+            codigo_orden: codigoOrden,
+            latitud: 18.4746,
+            longitud: -69.9328
+          })
+        });
       });
 
       // Iniciar seguimiento continuo de GPS mediante watchPosition
@@ -321,11 +344,12 @@
 
     async function transmitirGpsAlServidor(codigoOrden, lat, lng, eta = null) {
       try {
+        const fid = await getActiveFarmaciaId();
         await fetch('/api/delivery/actualizar-gps', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            farmacia_id: 1,
+            farmacia_id: fid,
             codigo_orden: codigoOrden,
             latitud: lat,
             longitud: lng,
@@ -345,11 +369,12 @@
       if (simInterval) clearInterval(simInterval);
 
       try {
+        const fid = await getActiveFarmaciaId();
         await fetch('/api/delivery/actualizar-estado', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            farmacia_id: 1,
+            farmacia_id: fid,
             codigo_orden: cod,
             estado_delivery: 'ENTREGADO',
             progreso_pct: 100.0

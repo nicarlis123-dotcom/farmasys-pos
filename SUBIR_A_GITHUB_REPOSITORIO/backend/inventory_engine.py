@@ -15,7 +15,7 @@ Regla de Oro del Inventario:
 
 from dataclasses import dataclass
 from datetime import datetime, date
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, Optional
 
 
 PRESENTATION_UNIT = "UNIDAD"
@@ -30,11 +30,14 @@ class PackagingConfig:
     """Configuración de factores de conversión de un medicamento."""
     unidades_por_blister: int
     blisters_por_caja: int
+    unidades_por_caja_override: Optional[int] = None
     permite_venta_unidad: bool = True
     permite_venta_blister: bool = True
 
     @property
     def unidades_por_caja(self) -> int:
+        if self.unidades_por_caja_override is not None and int(self.unidades_por_caja_override) >= 1:
+            return int(self.unidades_por_caja_override)
         return max(1, self.unidades_por_blister * self.blisters_por_caja)
 
     def validate(self) -> None:
@@ -52,11 +55,27 @@ class InventoryMathEngine:
     """
 
     @staticmethod
+    def resolve_units_per_box(
+        unidades_por_blister: int,
+        blisters_por_caja: int,
+        unidades_por_caja: Optional[int] = None,
+    ) -> int:
+        if unidades_por_caja is not None:
+            try:
+                val = int(unidades_por_caja)
+                if val >= 1:
+                    return val
+            except Exception:
+                pass
+        return max(1, max(1, int(unidades_por_blister)) * max(1, int(blisters_por_caja)))
+
+    @staticmethod
     def convert_to_minimum_units(
         presentation: str,
         quantity: int,
         unidades_por_blister: int,
         blisters_por_caja: int,
+        unidades_por_caja: Optional[int] = None,
     ) -> int:
         """
         Convierte cualquier cantidad vendida (en CAJA, BLISTER o UNIDAD)
@@ -74,6 +93,7 @@ class InventoryMathEngine:
         cfg = PackagingConfig(
             unidades_por_blister=int(unidades_por_blister),
             blisters_por_caja=int(blisters_por_caja),
+            unidades_por_caja_override=unidades_por_caja,
         )
         cfg.validate()
 
@@ -151,6 +171,7 @@ class InventoryMathEngine:
         unidades_por_blister: int,
         blisters_por_caja: int,
         stock_minimo_alerta: int = 20,
+        unidades_por_caja: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Calcula las equivalencias y el desglose físico a partir de stock_total_unidades.
@@ -158,7 +179,7 @@ class InventoryMathEngine:
         total = max(0, int(stock_total_unidades))
         u_blister = max(1, int(unidades_por_blister))
         b_caja = max(1, int(blisters_por_caja))
-        u_caja = u_blister * b_caja
+        u_caja = InventoryMathEngine.resolve_units_per_box(u_blister, b_caja, unidades_por_caja)
 
         cajas_equivalentes = total // u_caja
         blisters_equivalentes = total // u_blister
@@ -206,6 +227,7 @@ class InventoryMathEngine:
         blisters_por_caja: int,
         descuento_blister_pct: float = 5.0,
         descuento_caja_pct: float = 12.0,
+        unidades_por_caja: Optional[int] = None,
     ) -> Dict[str, float]:
         """
         Calcula dinámicamente el precio en RD$ para cada presentación.
@@ -213,7 +235,7 @@ class InventoryMathEngine:
         base = round(float(precio_base_unidad), 2)
         u_blister = max(1, int(unidades_por_blister))
         b_caja = max(1, int(blisters_por_caja))
-        u_caja = u_blister * b_caja
+        u_caja = InventoryMathEngine.resolve_units_per_box(u_blister, b_caja, unidades_por_caja)
 
         factor_blister = max(0.0, 1.0 - (float(descuento_blister_pct) / 100.0))
         factor_caja = max(0.0, 1.0 - (float(descuento_caja_pct) / 100.0))
@@ -250,11 +272,14 @@ class InventoryMathEngine:
                     f"está VENCIDO ({product_row['fecha_vencimiento']}). No puede ser dispensado."
                 )
 
+        u_caja_custom = product_row.get("unidades_por_caja")
+
         unidades_a_descontar = cls.convert_to_minimum_units(
             presentation=pres,
             quantity=qty,
             unidades_por_blister=product_row["unidades_por_blister"],
             blisters_por_caja=product_row["blisters_por_caja"],
+            unidades_por_caja=u_caja_custom,
         )
 
         stock_actual = int(product_row["stock_total_unidades"])
@@ -271,6 +296,7 @@ class InventoryMathEngine:
             blisters_por_caja=product_row["blisters_por_caja"],
             descuento_blister_pct=product_row.get("descuento_blister_pct", 5.0),
             descuento_caja_pct=product_row.get("descuento_caja_pct", 12.0),
+            unidades_por_caja=u_caja_custom,
         )
 
         precio_presentacion = precios[pres]
