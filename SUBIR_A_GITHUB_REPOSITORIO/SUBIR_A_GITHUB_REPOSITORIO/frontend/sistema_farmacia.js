@@ -430,7 +430,6 @@ async function loadPharmaciesForLogin() {
   hideFarmasysLoader();
 
   const sel = document.getElementById('login-pharmacy-select');
-  const demoList = document.getElementById('demo-credentials-list');
 
   const btnNewHdr = document.getElementById('sys-header-btn-new-pharmacy');
   if (btnNewHdr) {
@@ -806,6 +805,96 @@ async function confirmDeleteCurrentPharmacy() {
   showToast(`Farmacia '${data.deleted.nombre}' eliminada permanentemente.`);
   logoutPharmacy();
 }
+
+async function renderOtherPharmaciesManager() {
+  const wrap = document.getElementById('other-pharmacies-manage-wrap');
+  const listEl = document.getElementById('other-pharmacies-manage-list');
+  const current = sysState.authenticatedPharmacy;
+  if (!wrap || !listEl || !current) return;
+
+  const role = String(current.rol_actual || 'ADMINISTRADOR').toUpperCase();
+  if (role === 'VENDEDOR' || role === 'CAJERO') {
+    wrap.classList.add('hidden');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/pharmacies');
+    const data = await res.json();
+    const all = (data && data.ok && Array.isArray(data.pharmacies)) ? data.pharmacies : [];
+    sysState.pharmacies = all;
+    const others = all.filter((p) => Number(p.id) !== Number(current.id));
+    if (!others.length) {
+      wrap.classList.add('hidden');
+      listEl.innerHTML = '';
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    listEl.innerHTML = '';
+    others.forEach((p) => {
+      const row = document.createElement('div');
+      row.className = 'p-3 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2';
+
+      const info = document.createElement('div');
+      info.className = 'min-w-0';
+      const title = document.createElement('p');
+      title.className = 'text-xs font-extrabold text-slate-900 truncate';
+      title.textContent = p.nombre || `Farmacia #${p.id}`;
+      const sub = document.createElement('p');
+      sub.className = 'text-[11px] text-slate-500 truncate';
+      sub.textContent = `${p.ciudad_sector || 'Sin sector'} • ${p.codigo || 'ID ' + p.id}`;
+      info.appendChild(title);
+      info.appendChild(sub);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'shrink-0 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-[11px] shadow-xs transition cursor-pointer';
+      btn.textContent = '🗑️ Eliminar';
+      btn.onclick = () => confirmDeleteOtherPharmacy(p.id, p.nombre || `Farmacia #${p.id}`);
+
+      row.appendChild(info);
+      row.appendChild(btn);
+      listEl.appendChild(row);
+    });
+  } catch (err) {
+    console.error('Error cargando otras farmacias:', err);
+  }
+}
+
+async function confirmDeleteOtherPharmacy(targetId, targetName) {
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+  const role = String(f.rol_actual || 'ADMINISTRADOR').toUpperCase();
+  if (role === 'VENDEDOR' || role === 'CAJERO') {
+    showToast('Solo el Administrador puede eliminar farmacias.', 'error');
+    return;
+  }
+  const ok = window.confirm(
+    `⚠️ ¿Eliminar permanentemente la farmacia antigua "${targetName}"?\n\nTu farmacia actual ("${f.nombre}") permanecerá intacta y será la disponible en el sistema y la App.`
+  );
+  if (!ok) return;
+
+  try {
+    const res = await fetch('/api/pharmacy/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ farmacia_id: Number(targetId) }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showToast(data.error || 'No se pudo eliminar la farmacia.', 'error');
+      return;
+    }
+    showToast(`✅ Farmacia "${targetName}" eliminada permanentemente.`);
+    await renderOtherPharmaciesManager();
+  } catch (err) {
+    showToast('Error de conexión al eliminar la farmacia.', 'error');
+  }
+}
+
+window.confirmDeleteOtherPharmacy = confirmDeleteOtherPharmacy;
+window.renderOtherPharmaciesManager = renderOtherPharmaciesManager;
 
 /* =========================================================================
    NAVEGACIÓN DE MÓDULOS Y CARGA DE DATOS DE LA FARMACIA AUTENTICADA
@@ -3986,6 +4075,7 @@ async function loadSysWhatsAppLogs(fid) {
   // Card Farmacia Actual (UUID y nombre)
   document.getElementById('danger-pharmacy-name').textContent = cfg.nombre || 'Farmacia Principal';
   document.getElementById('danger-pharmacy-uuid').textContent = cfg.uuid_farmacia || '059accf8-1159-42d1-99f4-051f80ec3c09';
+  renderOtherPharmaciesManager();
 
   updateInvoiceLivePreview();
   if (!sysState.waInboxFilter) sysState.waInboxFilter = 'ACTIVAS';
@@ -11550,7 +11640,7 @@ function initPosDeliveryLeafletMap(data) {
 
   posDeliveryCourierMarker = L.marker([repPt.lat, repPt.lng], { icon: courierIcon })
     .addTo(posDeliveryLeafletMap)
-    .bindPopup('<b>🛵 Pedro Ramírez</b><br>En trayecto con el pedido')
+    .bindPopup('<b>🛵 Repartidor asignado</b><br>En trayecto con el pedido')
     .openPopup();
 
   // Trazar línea de ruta

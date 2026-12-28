@@ -600,7 +600,7 @@ class DatabaseManager:
                 cliente_nombre TEXT NOT NULL,
                 cliente_telefono TEXT NOT NULL,
                 cliente_direccion TEXT NOT NULL,
-                repartidor_nombre TEXT NOT NULL DEFAULT 'Pedro Ramírez',
+                repartidor_nombre TEXT NOT NULL DEFAULT 'Repartidor Asignado',
                 repartidor_telefono TEXT NOT NULL DEFAULT '809-555-8899',
                 repartidor_vehiculo TEXT NOT NULL DEFAULT 'Motocicleta Honda C-90 (Placa K-084213)',
                 estado_delivery TEXT NOT NULL DEFAULT 'EN_CAMINO',
@@ -2115,6 +2115,10 @@ class DatabaseManager:
                     db_filename = row["db_filename"]
 
                     mconn.execute("DELETE FROM farmacias_directorio WHERE id = ?", (fid,))
+                    try:
+                        mconn.execute("DELETE FROM farmacias WHERE id = ?", (fid,))
+                    except Exception:
+                        pass
 
 
 

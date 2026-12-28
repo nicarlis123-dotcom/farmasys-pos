@@ -1449,6 +1449,18 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/pharmacy/delete":
+                current_user = self._get_authenticated_user()
+                if (
+                    not current_user
+                    or current_user.get("read_only")
+                    or current_user.get("role") not in ("ROL_ADMIN_CAJA", "ADMIN", "SUPERADMIN")
+                ):
+                    self._send_json(401, {"ok": False, "error": "Inicie sesión como Administrador para eliminar una farmacia."})
+                    return
+                staff_role = str(current_user.get("staff_role") or "ADMINISTRADOR").upper()
+                if staff_role not in ("ADMINISTRADOR", "ADMIN", "SUPERADMIN", "DUENO", "DUEÑO"):
+                    self._send_json(403, {"ok": False, "error": "Solo el Administrador puede eliminar farmacias."})
+                    return
                 farmacia_id = safe_farmacia_id(body, 0)
                 deleted_info = db.delete_pharmacy(farmacia_id)
                 self._send_json(200, {"ok": True, "deleted": deleted_info})

@@ -20,6 +20,25 @@
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/design-system.css?v=11" />
   <script>
+    // Purga automática de cachés viejos de Service Worker para garantizar siempre la versión más reciente
+    (function() {
+      try {
+        if ('caches' in window) {
+          caches.keys().then(function(keys) {
+            keys.forEach(function(k) {
+              if (k !== 'farmasys-pwa-v6.0-20261228') caches.delete(k);
+            });
+          });
+        }
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(function(regs) {
+            regs.forEach(function(r) { r.update(); });
+          });
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script>
     tailwind.config = {
       theme: {
         fontSize: {
@@ -1812,7 +1831,7 @@ function dismissPwaBanner() {
             </div>
             <div>
               <div class="flex items-center gap-1.5">
-                <h4 id="tracking-courier-name" class="text-xs font-black text-slate-900">Pedro Ramírez</h4>
+                <h4 id="tracking-courier-name" class="text-xs font-black text-slate-900">Repartidor en camino</h4>
                 <span class="px-2 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">Oficial <span class="app-dynamic-pharmacy-name">FarmaSys</span></span>
               </div>
               <p id="tracking-courier-vehicle" class="text-[11px] text-slate-600 font-semibold mt-0.5">Motocicleta Honda C-90 (Placa K-084213)</p>

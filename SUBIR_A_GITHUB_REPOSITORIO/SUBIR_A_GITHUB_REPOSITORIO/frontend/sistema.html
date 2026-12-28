@@ -6,6 +6,25 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/design-system.css?v=11" />
   <script>
+    // Purga automática de cachés viejos de Service Worker para garantizar siempre la versión más reciente
+    (function() {
+      try {
+        if ('caches' in window) {
+          caches.keys().then(function(keys) {
+            keys.forEach(function(k) {
+              if (k !== 'farmasys-pwa-v6.0-20261228') caches.delete(k);
+            });
+          });
+        }
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(function(regs) {
+            regs.forEach(function(r) { r.update(); });
+          });
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script>
     // Soporte transparente para ejecución local o file://: redirige peticiones /api al backend en localhost:8080
     (function() {
       const origFetch = window.fetch;
@@ -2806,6 +2825,15 @@
                 </div>
               </div>
               <span class="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-xs">Activa</span>
+            </div>
+
+            <!-- OTRAS FARMACIAS REGISTRADAS EN EL SERVIDOR (para eliminar farmacias viejas sin clave) -->
+            <div id="other-pharmacies-manage-wrap" class="hidden p-4 rounded-2xl bg-amber-50/80 border border-amber-300 space-y-2.5">
+              <div>
+                <p class="text-xs font-extrabold text-amber-950">🗂️ Otras farmacias registradas en este servidor</p>
+                <p class="text-[11px] text-amber-800">Puedes eliminar farmacias antiguas o de prueba directamente desde aquí sin necesidad de entrar en ellas.</p>
+              </div>
+              <div id="other-pharmacies-manage-list" class="space-y-2"></div>
             </div>
 
             <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 space-y-3">
@@ -6224,7 +6252,7 @@
     </div>
   </div>
 
-  <script src="/sistema_farmacia.js?v=25"></script>
+  <script src="/sistema_farmacia.js?v=26"></script>
   <script src="/keep_alive_render.js"></script>
   <script src="/farma_backup.js?v=3"></script>
   <!-- MODAL: COMPARTIR LINK DIRECTO Y CÓDIGO QR DE LA FARMACIA -->
