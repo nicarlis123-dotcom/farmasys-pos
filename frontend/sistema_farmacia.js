@@ -4487,6 +4487,11 @@ async function loadSysWhatsAppLogs(fid) {
   const cfgLngEl = document.getElementById('cfg-lng');
   if (cfgLatEl) cfgLatEl.value = cfg.lat_farmacia && Math.abs(Number(cfg.lat_farmacia)) > 0.01 ? Number(cfg.lat_farmacia).toFixed(6) : '';
   if (cfgLngEl) cfgLngEl.value = cfg.lng_farmacia && Math.abs(Number(cfg.lng_farmacia)) > 0.01 ? Number(cfg.lng_farmacia).toFixed(6) : '';
+  const cfgRegNom = document.getElementById('cfg-regente-nombre');
+  const cfgRegExeq = document.getElementById('cfg-regente-exequatur');
+  if (cfgRegNom) cfgRegNom.value = cfg.regente_nombre || '';
+  if (cfgRegExeq) cfgRegExeq.value = cfg.regente_exequatur || '';
+  if (typeof renderPsicoRegenteHeader === 'function') renderPsicoRegenteHeader();
   document.getElementById('cfg-bank-account').value = cfg.banco_cuenta || '';
   document.getElementById('cfg-phone').value = cfg.telefono_whatsapp || '';
   document.getElementById('cfg-wa-active').checked = cfg.wa_activo !== false;
@@ -4797,6 +4802,8 @@ async function saveCurrentPharmacyConfig(event) {
     ciudad_sector: document.getElementById('cfg-sector').value.trim(),
     lat_farmacia: parseFloat(document.getElementById('cfg-lat')?.value || '0') || 0,
     lng_farmacia: parseFloat(document.getElementById('cfg-lng')?.value || '0') || 0,
+    regente_nombre: (document.getElementById('cfg-regente-nombre')?.value || '').trim(),
+    regente_exequatur: (document.getElementById('cfg-regente-exequatur')?.value || '').trim(),
     banco_cuenta: document.getElementById('cfg-bank-account').value.trim(),
     telefono_whatsapp: document.getElementById('cfg-phone').value.trim(),
     wa_activo: document.getElementById('cfg-wa-active').checked,
@@ -10415,25 +10422,9 @@ function renderPharmaCareRecordsTable() {
   }).join('');
 }
 
-async function openPharmaCareModal(patientId = null, defaultServiceCode = 'TOMA_PRESION') {
+async function openPharmaCareModal(patientId = null, defaultServiceCode = 'TODOS_PARAMETROS') {
   if (!sysState.pharmaCareTariffs || !sysState.pharmaCareTariffs.length) {
     await loadPharmaceuticalCareData();
-  }
-  if (!sysState.chronicPatients || !sysState.chronicPatients.length) {
-    try {
-      const f = sysState.authenticatedPharmacy || { id: 1 };
-      const res = await fetch(`/api/chronic-patients?farmacia_id=${f.id || 1}`);
-      const d = await res.json();
-      if (d.ok) sysState.chronicPatients = Array.isArray(d.patients) ? d.patients : (d.patients?.items || []);
-    } catch (e) {}
-  }
-
-  // Llenar selector de pacientes crónicos
-  const sel = document.getElementById('pc-select-chronic-patient');
-  if (sel) {
-    const pts = Array.isArray(sysState.chronicPatients) ? sysState.chronicPatients : (sysState.chronicPatients?.items || []);
-    sel.innerHTML = `<option value="">-- Seleccionar Paciente Crónico Registrado --</option>` +
-      pts.map(p => `<option value="${p.id}">${p.nombre_completo} (${p.diagnostico || 'Crónico'}) — 🪪 ${p.cedula_identificacion || 'S/C'}</option>`).join('');
   }
 
   // Fecha y Hora actuales por defecto
@@ -10452,16 +10443,17 @@ async function openPharmaCareModal(patientId = null, defaultServiceCode = 'TOMA_
   document.getElementById('pc-peso').value = '';
   if (document.getElementById('pc-talla')) document.getElementById('pc-talla').value = '';
   document.getElementById('pc-spo2').value = '';
+  if (document.getElementById('pc-temp')) document.getElementById('pc-temp').value = '';
   document.getElementById('pc-notes').value = '';
+  const stEl = document.getElementById('pc-cedula-lookup-status');
+  if (stEl) stEl.classList.add('hidden');
 
   const f = sysState.authenticatedPharmacy || {};
   document.getElementById('pc-attended-by').value = f.nombre_usuario_actual || f.usuario_actual || 'Farmacéutico de Turno';
 
   if (patientId) {
-    if (sel) sel.value = String(patientId);
     handleSelectChronicPatientForCare(patientId);
   } else {
-    if (sel) sel.value = '';
     document.getElementById('pc-patient-name').value = '';
     document.getElementById('pc-patient-cedula').value = '';
     document.getElementById('pc-patient-phone').value = '';
@@ -10471,16 +10463,18 @@ async function openPharmaCareModal(patientId = null, defaultServiceCode = 'TOMA_
 
   const srvSel = document.getElementById('pc-service-type');
   if (srvSel) {
-    srvSel.value = defaultServiceCode || 'TOMA_PRESION';
+    srvSel.value = defaultServiceCode || 'TODOS_PARAMETROS';
     handlePharmaCareServiceTypeChange(srvSel.value);
   }
 
   updateLivePharmaCareClassification();
+  updatePharmaCareChargeBtnLabel();
   showModal('modal-pharma-care-register');
+  setTimeout(() => document.getElementById('pc-patient-cedula')?.focus(), 80);
 }
 
 function openPharmaCareModalForPatient(patientId) {
-  openPharmaCareModal(patientId, 'TOMA_PRESION');
+  openPharmaCareModal(patientId, 'TODOS_PARAMETROS');
 }
 
 function closePharmaCareModal() {
@@ -10489,7 +10483,8 @@ function closePharmaCareModal() {
 
 function handleSelectChronicPatientForCare(patientId) {
   if (!patientId) return;
-  const ptsArr = Array.isArray(sysState.chronicPatients) ? sysState.chronicPatients : (sysState.chronicPatients?.items || []); const p = ptsArr.find(x => String(x.id) === String(patientId));
+  const ptsArr = Array.isArray(sysState.chronicPatients) ? sysState.chronicPatients : (sysState.chronicPatients?.items || []);
+  const p = ptsArr.find((x) => String(x.id) === String(patientId));
   if (!p) return;
   document.getElementById('pc-patient-name').value = p.nombre_completo || '';
   document.getElementById('pc-patient-cedula').value = p.cedula_identificacion || '';
@@ -10498,19 +10493,138 @@ function handleSelectChronicPatientForCare(patientId) {
   document.getElementById('pc-patient-med').value = p.medicamento_cronico || '';
 }
 
-function handlePharmaCareServiceTypeChange(serviceCode) {
+function getPharmaCareTariffPrice(serviceCode) {
   const tariffs = sysState.pharmaCareTariffs || [];
-  const found = tariffs.find(t => t.codigo_servicio === serviceCode);
-  const priceInp = document.getElementById('pc-service-price');
-  if (priceInp) {
-    if (found) {
-      priceInp.value = Number(found.precio_rd).toFixed(2);
-    } else {
-      const defaults = { TOMA_PRESION: 50, TOMA_GLICEMIA: 150, COMBO_PRESION_GLICEMIA: 175, ATENCION_FARMACEUTICA: 100 };
-      priceInp.value = Number(defaults[serviceCode] || 50).toFixed(2);
-    }
+  const found = tariffs.find((t) => t.codigo_servicio === serviceCode);
+  if (found && Number(found.precio_rd) >= 0) return Number(found.precio_rd);
+  const defaults = {
+    TODOS_PARAMETROS: 250,
+    TOMA_PRESION: 50,
+    TOMA_GLICEMIA: 150,
+    COMBO_PRESION_GLICEMIA: 175,
+    ATENCION_FARMACEUTICA: 100,
+  };
+  return Number(defaults[serviceCode] ?? 50);
+}
+
+function updatePharmaCareChargeBtnLabel() {
+  const txtEl = document.getElementById('pc-btn-charge-text');
+  if (!txtEl) return;
+  const metodo = document.getElementById('pc-payment-method')?.value || 'EFECTIVO';
+  const price = parseFloat(document.getElementById('pc-service-price')?.value || '0') || 0;
+  if (metodo === 'CORTESIA') {
+    txtEl.textContent = 'Guardar Cortesía (RD$ 0.00) e Imprimir';
+  } else {
+    txtEl.textContent = `Cobrar ${formatRD(price)} e Imprimir`;
   }
 }
+
+function toggleAllPharmaCareParams(checked) {
+  ['pc-srv-pa', 'pc-srv-glic', 'pc-srv-peso', 'pc-srv-spo2'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!checked;
+  });
+  if (checked) {
+    const srvSel = document.getElementById('pc-service-type');
+    if (srvSel) srvSel.value = 'TODOS_PARAMETROS';
+    const priceInp = document.getElementById('pc-service-price');
+    if (priceInp) priceInp.value = getPharmaCareTariffPrice('TODOS_PARAMETROS').toFixed(2);
+    updatePharmaCareChargeBtnLabel();
+  } else {
+    const pa = document.getElementById('pc-srv-pa');
+    if (pa) pa.checked = true;
+    syncPharmaCareParamCheckboxes();
+  }
+}
+
+function syncPharmaCareParamCheckboxes() {
+  const pa = !!document.getElementById('pc-srv-pa')?.checked;
+  const glic = !!document.getElementById('pc-srv-glic')?.checked;
+  const peso = !!document.getElementById('pc-srv-peso')?.checked;
+  const spo2 = !!document.getElementById('pc-srv-spo2')?.checked;
+  const allChk = document.getElementById('pc-chk-all-params');
+  const srvSel = document.getElementById('pc-service-type');
+  const priceInp = document.getElementById('pc-service-price');
+
+  const allOn = pa && glic && peso && spo2;
+  if (allChk) allChk.checked = allOn;
+
+  let code = 'TOMA_PRESION';
+  let total = 0;
+  if (allOn) {
+    code = 'TODOS_PARAMETROS';
+    total = getPharmaCareTariffPrice('TODOS_PARAMETROS');
+  } else if (pa && glic && !peso && !spo2) {
+    code = 'COMBO_PRESION_GLICEMIA';
+    total = getPharmaCareTariffPrice('COMBO_PRESION_GLICEMIA');
+  } else if (pa && !glic && !peso && !spo2) {
+    code = 'TOMA_PRESION';
+    total = getPharmaCareTariffPrice('TOMA_PRESION');
+  } else if (!pa && glic && !peso && !spo2) {
+    code = 'TOMA_GLICEMIA';
+    total = getPharmaCareTariffPrice('TOMA_GLICEMIA');
+  } else if (!pa && !glic && (peso || spo2)) {
+    code = 'ATENCION_FARMACEUTICA';
+    total = getPharmaCareTariffPrice('ATENCION_FARMACEUTICA');
+  } else {
+    code = 'TODOS_PARAMETROS';
+    if (pa) total += getPharmaCareTariffPrice('TOMA_PRESION');
+    if (glic) total += getPharmaCareTariffPrice('TOMA_GLICEMIA');
+    if (peso) total += Math.round(getPharmaCareTariffPrice('ATENCION_FARMACEUTICA') * 0.5);
+    if (spo2) total += Math.round(getPharmaCareTariffPrice('ATENCION_FARMACEUTICA') * 0.5);
+  }
+
+  if (srvSel) srvSel.value = code;
+  if (priceInp) priceInp.value = Number(total).toFixed(2);
+  updatePharmaCareChargeBtnLabel();
+}
+
+function handlePharmaCareServiceTypeChange(serviceCode) {
+  const priceInp = document.getElementById('pc-service-price');
+  if (priceInp) {
+    priceInp.value = getPharmaCareTariffPrice(serviceCode).toFixed(2);
+  }
+  const setChk = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!v;
+  };
+  if (serviceCode === 'TODOS_PARAMETROS') {
+    setChk('pc-chk-all-params', true);
+    setChk('pc-srv-pa', true);
+    setChk('pc-srv-glic', true);
+    setChk('pc-srv-peso', true);
+    setChk('pc-srv-spo2', true);
+  } else if (serviceCode === 'TOMA_PRESION') {
+    setChk('pc-chk-all-params', false);
+    setChk('pc-srv-pa', true);
+    setChk('pc-srv-glic', false);
+    setChk('pc-srv-peso', false);
+    setChk('pc-srv-spo2', false);
+  } else if (serviceCode === 'TOMA_GLICEMIA') {
+    setChk('pc-chk-all-params', false);
+    setChk('pc-srv-pa', false);
+    setChk('pc-srv-glic', true);
+    setChk('pc-srv-peso', false);
+    setChk('pc-srv-spo2', false);
+  } else if (serviceCode === 'COMBO_PRESION_GLICEMIA') {
+    setChk('pc-chk-all-params', false);
+    setChk('pc-srv-pa', true);
+    setChk('pc-srv-glic', true);
+    setChk('pc-srv-peso', false);
+    setChk('pc-srv-spo2', false);
+  } else {
+    setChk('pc-chk-all-params', false);
+    setChk('pc-srv-pa', false);
+    setChk('pc-srv-glic', false);
+    setChk('pc-srv-peso', true);
+    setChk('pc-srv-spo2', true);
+  }
+  updatePharmaCareChargeBtnLabel();
+}
+
+window.toggleAllPharmaCareParams = toggleAllPharmaCareParams;
+window.syncPharmaCareParamCheckboxes = syncPharmaCareParamCheckboxes;
+window.updatePharmaCareChargeBtnLabel = updatePharmaCareChargeBtnLabel;
 
 function updateLivePharmaCareClassification() {
   const sys = parseInt(document.getElementById('pc-pa-sys')?.value || '0', 10);
@@ -10610,6 +10724,7 @@ async function submitPharmaCareRecord(e, sendToPosCart = false) {
     peso_kg: document.getElementById('pc-peso')?.value || null,
     talla_cm: document.getElementById('pc-talla')?.value || null,
     saturacion_o2: document.getElementById('pc-spo2')?.value || null,
+    temperatura_c: document.getElementById('pc-temp')?.value || null,
     observaciones: document.getElementById('pc-notes')?.value.trim() || '',
     atendido_por: document.getElementById('pc-attended-by')?.value.trim() || 'Farmacéutico de Turno',
     precio_cobrado: precio,
@@ -10633,6 +10748,9 @@ async function submitPharmaCareRecord(e, sendToPosCart = false) {
     const rec = data.record;
     closePharmaCareModal();
     await loadPharmaceuticalCareData(farmaciaId);
+    if (!sendToPosCart && typeof loadSysTransactions === 'function') {
+      loadSysTransactions(farmaciaId);
+    }
 
     if (sendToPosCart) {
       const detParts = [];
@@ -12394,9 +12512,105 @@ async function switchActiveRoleQuickly(newRole) {
 let pendingPsicoAuthProduct = null;
 let pendingPsicoAuthPresentation = 'UNIDAD';
 
-function openPosPsicotropicosModal() {
+function getFormattedRealRegenteName() {
+  const cfg = sysState.pharmacyConfig || sysState.authenticatedPharmacy || {};
+  const nom = String(cfg.regente_nombre || '').trim();
+  const ex = String(cfg.regente_exequatur || '').trim();
+  if (!nom) return '';
+  return ex ? `${nom} (Exequátur #${ex})` : nom;
+}
+
+function renderPsicoRegenteHeader() {
+  const el = document.getElementById('psico-regente-name');
+  if (!el) return;
+  const full = getFormattedRealRegenteName();
+  if (full) {
+    el.textContent = full;
+    el.className = 'font-extrabold text-purple-950';
+  } else {
+    el.textContent = 'Sin regente asignado (haz clic en Configurar Regente)';
+    el.className = 'font-bold text-amber-700';
+  }
+}
+
+function togglePsicoRegenteEditor() {
+  const ed = document.getElementById('psico-regente-editor');
+  if (!ed) return;
+  const willShow = ed.classList.contains('hidden');
+  ed.classList.toggle('hidden');
+  if (willShow) {
+    const cfg = sysState.pharmacyConfig || sysState.authenticatedPharmacy || {};
+    const nInp = document.getElementById('psico-edit-regente-nombre');
+    const eInp = document.getElementById('psico-edit-regente-exequatur');
+    if (nInp) {
+      nInp.value = cfg.regente_nombre || '';
+      nInp.focus();
+    }
+    if (eInp) eInp.value = cfg.regente_exequatur || '';
+  }
+}
+
+async function savePsicoRealRegente() {
+  const nInp = document.getElementById('psico-edit-regente-nombre');
+  const eInp = document.getElementById('psico-edit-regente-exequatur');
+  const nom = (nInp?.value || '').trim();
+  const ex = (eInp?.value || '').trim();
+  if (!nom) {
+    showToast('Escribe el nombre real del Regente Farmacéutico.', 'error');
+    if (nInp) nInp.focus();
+    return;
+  }
+  const fid = Number((sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.id) || 1);
+  try {
+    const res = await fetch('/api/pharmacy/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: fid,
+        regente_nombre: nom,
+        regente_exequatur: ex,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showToast(data.error || 'No se pudo guardar el Regente.', 'error');
+      return;
+    }
+    if (sysState.pharmacyConfig) {
+      sysState.pharmacyConfig.regente_nombre = nom;
+      sysState.pharmacyConfig.regente_exequatur = ex;
+    }
+    if (sysState.authenticatedPharmacy) {
+      sysState.authenticatedPharmacy.regente_nombre = nom;
+      sysState.authenticatedPharmacy.regente_exequatur = ex;
+    }
+    const cfgN = document.getElementById('cfg-regente-nombre');
+    const cfgE = document.getElementById('cfg-regente-exequatur');
+    if (cfgN) cfgN.value = nom;
+    if (cfgE) cfgE.value = ex;
+
+    renderPsicoRegenteHeader();
+    document.getElementById('psico-regente-editor')?.classList.add('hidden');
+    showToast(`✅ Regente guardado: ${getFormattedRealRegenteName()}`, 'success');
+  } catch (err) {
+    showToast('Error de conexión al guardar el Regente.', 'error');
+  }
+}
+window.togglePsicoRegenteEditor = togglePsicoRegenteEditor;
+window.savePsicoRealRegente = savePsicoRealRegente;
+
+async function openPosPsicotropicosModal() {
   const modal = document.getElementById('pos-psicotropicos-modal');
   if (modal) modal.classList.remove('hidden');
+  try {
+    const fid = Number((sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.id) || 1);
+    const r = await fetch(`/api/pharmacy/config?farmacia_id=${fid}`);
+    const d = await r.json();
+    if (d && d.ok && d.config) {
+      sysState.pharmacyConfig = d.config;
+    }
+  } catch (e) {}
+  renderPsicoRegenteHeader();
   loadPosPsicotropicosLibro();
   populatePsicotropicosSelect();
 }
@@ -12496,6 +12710,7 @@ async function submitPsicoMovement(event) {
         medico_nombre: medico,
         medico_exequatur: exequatur,
         paciente_nombre: paciente,
+        regente_responsable: getFormattedRealRegenteName(),
         observaciones: obs,
         actor_role: actorRole
       })
@@ -15850,6 +16065,63 @@ function debouncedLookupPharmaCareByCedula(val) {
   pcCedulaDebounce = setTimeout(() => lookupPharmaCareByCedula(val, false), 350);
 }
 
+const _globalCedulaTimers = {};
+function debouncedGlobalCedulaLookup(cedulaVal, targetCfg = {}) {
+  const key = (targetCfg && (targetCfg.nameId || targetCfg.statusId || 'default')) || 'default';
+  clearTimeout(_globalCedulaTimers[key]);
+  const digits = String(cedulaVal || '').replace(/\D/g, '');
+  if (digits.length < 6) return;
+  _globalCedulaTimers[key] = setTimeout(() => globalCedulaLookup(cedulaVal, targetCfg), 300);
+}
+
+async function globalCedulaLookup(cedulaVal, targetCfg = {}) {
+  const clean = String(cedulaVal || '').trim();
+  const digits = clean.replace(/\D/g, '');
+  if (digits.length < 6) return null;
+  const fid = Number((sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.id) || 1);
+  try {
+    const res = await fetch(`/api/patient/search-checkout?farmacia_id=${fid}&q=${encodeURIComponent(clean)}`);
+    const data = await res.json();
+    const stEl = targetCfg.statusId ? document.getElementById(targetCfg.statusId) : null;
+    if (data && data.ok && data.found && data.paciente) {
+      const p = data.paciente;
+      if (targetCfg.nameId) {
+        const el = document.getElementById(targetCfg.nameId);
+        if (el && p.nombre) el.value = p.nombre;
+      }
+      if (targetCfg.altNameId) {
+        const el = document.getElementById(targetCfg.altNameId);
+        if (el && p.nombre) el.value = p.nombre;
+      }
+      if (targetCfg.phoneId) {
+        const el = document.getElementById(targetCfg.phoneId);
+        if (el && p.telefono) el.value = p.telefono;
+      }
+      if (stEl) {
+        if (targetCfg.statusId === 'pos-loyalty-balance-txt') {
+          stEl.textContent = `✅ ${p.nombre}${p.telefono ? ' • 📞 ' + p.telefono : ''}`;
+        } else {
+          stEl.textContent = `✅ ${p.nombre}${p.telefono ? ' • 📞 ' + p.telefono : ''}`;
+          stEl.className = 'text-[10px] font-extrabold text-emerald-700 mt-0.5';
+          stEl.classList.remove('hidden');
+        }
+      }
+      if (targetCfg.triggerLoyalty) {
+        if (typeof checkPosClientPendingDebt === 'function') checkPosClientPendingDebt();
+        if (typeof lookupPosLoyaltyPoints === 'function') lookupPosLoyaltyPoints();
+      }
+      return p;
+    } else if (stEl && targetCfg.statusId !== 'pos-loyalty-balance-txt') {
+      stEl.textContent = 'Paciente nuevo (sin registro previo con esta cédula)';
+      stEl.className = 'text-[10px] font-semibold text-slate-500 mt-0.5';
+      stEl.classList.remove('hidden');
+    }
+  } catch (e) {}
+  return null;
+}
+window.debouncedGlobalCedulaLookup = debouncedGlobalCedulaLookup;
+window.globalCedulaLookup = globalCedulaLookup;
+
 async function lookupPharmaCareByCedula(cedulaVal, showNotFoundToast = false) {
   const clean = String(cedulaVal || '').trim();
   if (!clean) return;
@@ -15873,18 +16145,18 @@ async function lookupPharmaCareByCedula(cedulaVal, showNotFoundToast = false) {
 
       if (stEl) {
         const extra = (Array.isArray(p.alergias) && p.alergias.length) ? ` • Alergias: ${p.alergias.join(', ')}` : '';
-        stEl.textContent = `✅ Paciente encontrado${p.registrado_en_app ? ' (App)' : ''}${extra}`;
-        stEl.className = 'text-[10px] font-bold text-emerald-700 mt-0.5';
+        stEl.textContent = `✅ ${p.nombre}${p.telefono ? ' • 📞 ' + p.telefono : ''}${extra}`;
+        stEl.className = 'text-[10px] font-extrabold text-emerald-700';
         stEl.classList.remove('hidden');
       }
     } else {
       if (stEl) {
-        stEl.textContent = 'Paciente nuevo (se registrará evaluación con esta cédula)';
-        stEl.className = 'text-[10px] font-semibold text-slate-500 mt-0.5';
+        stEl.textContent = 'Paciente nuevo — escribe su nombre y teléfono para registrarlo';
+        stEl.className = 'text-[10px] font-semibold text-slate-500';
         stEl.classList.remove('hidden');
       }
       if (showNotFoundToast) {
-        showToast('No registrado aún en la App: escribe su nombre para realizarle la evaluación.', 'info');
+        showToast('Cédula no registrada aún: escribe el nombre y teléfono del paciente.', 'info');
       }
     }
   } catch (e) {}
@@ -15953,6 +16225,7 @@ function printCurrentPharmaCareForm() {
   const peso = parseFloat(document.getElementById('pc-peso')?.value || '0');
   const talla = parseFloat(document.getElementById('pc-talla')?.value || '0');
   const spo2 = document.getElementById('pc-spo2')?.value || '--';
+  const tempC = document.getElementById('pc-temp')?.value || '--';
   const notas = document.getElementById('pc-notes')?.value.trim() || 'Sin observaciones adicionales';
   const atendido = document.getElementById('pc-attended-by')?.value.trim() || 'Farmacéutico de Turno';
 
@@ -16003,6 +16276,7 @@ function printCurrentPharmaCareForm() {
           <tr><td>Talla / Estatura</td><td class="val">${talla > 0 ? talla + ' cm' : '--'}</td></tr>
           <tr><td>IMC Calculado</td><td class="val">${imcTxt} kg/m²</td></tr>
           <tr><td>Saturación O₂</td><td class="val">${spo2}%</td></tr>
+          <tr><td>Temperatura Corporal</td><td class="val">${tempC !== '--' ? tempC + ' °C' : '--'}</td></tr>
         </table>
         <div class="box"><strong>Observaciones:</strong> ${notas}</div>
         <div class="foot">Atendido por: <strong>${atendido}</strong></div>

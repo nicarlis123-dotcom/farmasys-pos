@@ -1214,7 +1214,7 @@
             </div>
             <div>
               <label class="block text-[9px] font-extrabold text-emerald-700 uppercase">🪪 Cédula (Pts)</label>
-              <input id="pos-client-cedula" type="text" placeholder="402-1234567-1" oninput="checkPosPatientAllergies(this.value)" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-emerald-300 text-[11px] font-mono font-semibold bg-white text-slate-900 focus:border-emerald-600 focus:outline-none" />
+              <input id="pos-client-cedula" type="text" placeholder="402-1234567-1" oninput="checkPosPatientAllergies(this.value); debouncedGlobalCedulaLookup(this.value, { nameId: 'pos-client-name', phoneId: 'pos-client-phone', statusId: 'pos-loyalty-balance-txt', triggerLoyalty: true })" class="w-full mt-0.5 px-2 py-1.5 rounded-lg border border-emerald-300 text-[11px] font-mono font-semibold bg-white text-slate-900 focus:border-emerald-600 focus:outline-none" />
             </div>
             <div>
               <label class="block text-[9px] font-extrabold text-slate-600 uppercase">👤 Nombre *</label>
@@ -1393,7 +1393,7 @@
                 <option value="B01">B01 - Crédito Fiscal</option>
               </select>
               <div id="pos-ncf-b01-fields" class="hidden grid grid-cols-2 gap-1.5">
-                <input id="pos-ncf-rnc" type="text" placeholder="RNC / Cédula *" class="w-full px-2 py-1 rounded-lg border border-indigo-300 bg-white font-mono font-bold text-xs text-slate-900" />
+                <input id="pos-ncf-rnc" type="text" placeholder="RNC / Cédula *" oninput="debouncedGlobalCedulaLookup(this.value, { nameId: 'pos-ncf-razon', altNameId: 'pos-client-name', phoneId: 'pos-client-phone' })" class="w-full px-2 py-1 rounded-lg border border-indigo-300 bg-white font-mono font-bold text-xs text-slate-900" />
                 <input id="pos-ncf-razon" type="text" placeholder="Razón Social" class="w-full px-2 py-1 rounded-lg border border-indigo-300 bg-white font-bold text-xs text-slate-900" />
               </div>
               <input id="pos-payment-ref" type="text" placeholder="Referencia de Pago / No. Comprobante" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono bg-white" />
@@ -2671,6 +2671,13 @@
                   <input id="cfg-lng" type="number" step="0.000001" placeholder="Longitud (ej. -69.992100)" class="px-3 py-1.5 rounded-xl border border-teal-300 bg-white font-mono text-[11px] font-bold" />
                 </div>
               </div>
+              <div class="p-3 rounded-2xl bg-purple-50/60 border border-purple-200 space-y-2">
+                <label class="block font-extrabold uppercase text-purple-900 text-[10px]">🩺 Regente Farmacéutico Oficial (Libro de Psicotrópicos y Firmas)</label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input id="cfg-regente-nombre" type="text" placeholder="Nombre del Regente (ej. Lic. ...)" class="px-3 py-2 rounded-xl border border-purple-300 bg-white text-xs font-bold text-slate-900" />
+                  <input id="cfg-regente-exequatur" type="text" placeholder="Exequátur # (ej. 12345)" class="px-3 py-2 rounded-xl border border-purple-300 bg-white font-mono text-xs font-bold text-slate-900" />
+                </div>
+              </div>
             </div>
           </div>
 
@@ -3223,8 +3230,9 @@
             <input id="deb-phone" type="text" placeholder="809-555-0000" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono" />
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Cédula</label>
-            <input id="deb-cedula" type="text" placeholder="001-0000000-0" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono" />
+            <label class="block font-bold text-slate-700 mb-1">Cédula (autocompleta datos)</label>
+            <input id="deb-cedula" type="text" placeholder="001-0000000-0" oninput="debouncedGlobalCedulaLookup(this.value, { nameId: 'deb-name', phoneId: 'deb-phone', statusId: 'deb-cedula-status' })" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono" />
+            <p id="deb-cedula-status" class="hidden text-[10px] font-bold text-teal-700 mt-0.5"></p>
           </div>
         </div>
         <div>
@@ -3874,8 +3882,9 @@
           </div>
           <div class="grid grid-cols-2 gap-2.5">
             <div>
-              <label class="block font-bold text-slate-700 mb-1">Cédula</label>
-              <input id="rx-in-cedula" type="text" placeholder="001-0000000-0" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono" />
+              <label class="block font-bold text-slate-700 mb-1">Cédula (autocompleta datos)</label>
+              <input id="rx-in-cedula" type="text" placeholder="001-0000000-0" oninput="debouncedGlobalCedulaLookup(this.value, { nameId: 'rx-in-paciente', phoneId: 'rx-in-telefono', statusId: 'rx-cedula-status' })" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono" />
+              <p id="rx-cedula-status" class="hidden text-[10px] font-bold text-teal-700 mt-0.5"></p>
             </div>
             <div>
               <label class="block font-bold text-slate-700 mb-1">Teléfono</label>
@@ -4500,8 +4509,9 @@
             <input id="chronic-form-nombre" type="text" required placeholder="Ej. Doña Carmen Rodríguez" class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-600 font-semibold" />
           </div>
           <div>
-            <label class="block text-[11px] uppercase text-slate-500 mb-1">Cédula / Identificación</label>
-            <input id="chronic-form-cedula" type="text" placeholder="001-1234567-8" class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-600 font-mono" />
+            <label class="block text-[11px] uppercase text-slate-500 mb-1">Cédula / Identificación (autocompleta)</label>
+            <input id="chronic-form-cedula" type="text" placeholder="001-1234567-8" oninput="debouncedGlobalCedulaLookup(this.value, { nameId: 'chronic-form-nombre', phoneId: 'chronic-form-telefono', statusId: 'chronic-cedula-status' })" class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-600 font-mono" />
+            <p id="chronic-cedula-status" class="hidden text-[10px] font-bold text-teal-700 mt-0.5"></p>
           </div>
         </div>
 
@@ -4834,69 +4844,90 @@
       </div>
 
       <form onsubmit="submitPharmaCareRecord(event)" class="p-5 space-y-4 text-xs max-h-[84vh] overflow-y-auto">
-        <!-- 1. Selección de Paciente Crónico -->
+        <!-- 1. Datos del Paciente (Búsqueda directa por Cédula -> Nombre y Teléfono) -->
         <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <label class="font-black uppercase text-slate-700 text-[11px]">👤 1. Datos del Paciente (Para Todo Paciente • Autocompletado por Cédula)</label>
-            <select id="pc-select-chronic-patient" onchange="handleSelectChronicPatientForCare(this.value)" class="px-3 py-1.5 rounded-xl border border-teal-400 bg-teal-50/50 text-teal-950 font-bold text-xs">
-              <option value="">-- Opcional: Paciente Crónico Registrado --</option>
-            </select>
+            <label class="font-black uppercase text-slate-700 text-[11px]">👤 1. Buscar Paciente por Cédula (Autocompleta Nombre y Teléfono)</label>
+            <p id="pc-cedula-lookup-status" class="hidden text-[10px] font-extrabold text-emerald-700"></p>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div class="sm:col-span-1">
-              <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Nombre del Paciente * (Cédula o Nombre)</label>
+            <div>
+              <label class="block text-[10px] font-extrabold text-teal-800 mb-0.5">🪪 Cédula del Paciente *</label>
               <div class="flex gap-1">
-                <input id="pc-patient-name" type="text" required oninput="debouncedLookupPharmaCareByName(this.value)" placeholder="Nombre y Apellido" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white" />
-                <button type="button" onclick="lookupPharmaCareByQuery(document.getElementById('pc-patient-name').value, true)" title="Buscar paciente registrado por nombre" class="px-2.5 py-2 rounded-xl bg-slate-200 hover:bg-teal-600 hover:text-white text-slate-700 font-bold cursor-pointer">🔍</button>
+                <input id="pc-patient-cedula" type="text" oninput="debouncedLookupPharmaCareByCedula(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();lookupPharmaCareByCedula(this.value,true);}" placeholder="001-0000000-0" class="w-full px-3 py-2 rounded-xl border-2 border-teal-400 font-mono font-bold bg-white focus:border-teal-600 focus:outline-none" />
+                <button type="button" onclick="lookupPharmaCareByCedula(document.getElementById('pc-patient-cedula').value, true)" title="Buscar paciente por cédula" class="px-2.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer">🔍</button>
               </div>
             </div>
             <div>
-              <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Cédula / ID (Autocompleta desde App)</label>
-              <div class="flex gap-1">
-                <input id="pc-patient-cedula" type="text" oninput="debouncedLookupPharmaCareByCedula(this.value)" placeholder="001-0000000-0" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono bg-white" />
-                <button type="button" onclick="lookupPharmaCareByCedula(document.getElementById('pc-patient-cedula').value, true)" title="Buscar datos del paciente por cédula" class="px-2.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer">🔍</button>
-              </div>
-              <p id="pc-cedula-lookup-status" class="hidden text-[10px] font-bold text-teal-700 mt-0.5"></p>
+              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Nombre del Paciente *</label>
+              <input id="pc-patient-name" type="text" required placeholder="Aparece al ingresar la cédula..." class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white" />
             </div>
             <div>
-              <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Teléfono / WhatsApp</label>
-              <input id="pc-patient-phone" type="text" placeholder="809-555-0000" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono bg-white" />
+              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Teléfono / WhatsApp</label>
+              <input id="pc-patient-phone" type="text" placeholder="Aparece al ingresar la cédula..." class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold bg-white" />
             </div>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
-              <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Condición / Diagnóstico Crónico</label>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Condición / Diagnóstico Crónico (opc.)</label>
               <input id="pc-patient-diag" type="text" placeholder="Ej. Hipertensión Arterial / Diabetes Tipo 2" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold" />
             </div>
             <div>
-              <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Medicamento Crónico Habitual</label>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Medicamento Crónico Habitual (opc.)</label>
               <input id="pc-patient-med" type="text" placeholder="Ej. Losartán 50mg / Metformina 850mg" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold" />
             </div>
           </div>
         </div>
 
-        <!-- 2. Servicio Secundario, Precio Configurable y Fecha/Hora Exacta de Toma -->
-        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
-          <div class="sm:col-span-5">
-            <label class="block font-black uppercase text-amber-900 text-[10px] mb-1">🩺 Servicio Secundario a Adquirir *</label>
-            <select id="pc-service-type" onchange="handlePharmaCareServiceTypeChange(this.value)" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-extrabold text-slate-900">
-              <option value="TOMA_PRESION">🩺 Toma de Presión Arterial (PA + Pulso)</option>
-              <option value="TOMA_GLICEMIA">🩸 Toma de Glicemia Capilar (Glucometría)</option>
-              <option value="COMBO_PRESION_GLICEMIA">❤️‍🩹 Control Completo: Presión + Glicemia</option>
-              <option value="ATENCION_FARMACEUTICA">📋 Atención Farmacéutica y Control de Peso</option>
-            </select>
+        <!-- 2. Servicios a Tomar (Individuales o Todos los Parámetros) y Cobro -->
+        <div class="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div class="sm:col-span-5">
+              <label class="block font-black uppercase text-amber-900 text-[10px] mb-1">🩺 Servicio / Parámetros a Cobrar *</label>
+              <select id="pc-service-type" onchange="handlePharmaCareServiceTypeChange(this.value)" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-extrabold text-slate-900">
+                <option value="TODOS_PARAMETROS">⭐ Todos los Parámetros (Evaluación Completa)</option>
+                <option value="TOMA_PRESION">🩺 Toma de Presión Arterial (PA + Pulso)</option>
+                <option value="TOMA_GLICEMIA">🩸 Toma de Glicemia Capilar (Glucometría)</option>
+                <option value="COMBO_PRESION_GLICEMIA">❤️‍🩹 Control Completo: Presión + Glicemia</option>
+                <option value="ATENCION_FARMACEUTICA">📋 Control de Peso / IMC / Signos</option>
+              </select>
+            </div>
+            <div class="sm:col-span-3">
+              <label class="block font-black uppercase text-amber-900 text-[10px] mb-1">💲 Total a Cobrar (RD$)</label>
+              <input id="pc-service-price" type="number" step="0.01" min="0" required oninput="updatePharmaCareChargeBtnLabel()" class="w-full px-3 py-2 rounded-xl border-2 border-amber-400 bg-white font-mono font-black text-sm text-teal-900" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block font-black uppercase text-slate-700 text-[10px] mb-1">📅 Fecha *</label>
+              <input id="pc-date" type="date" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-mono font-bold" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block font-black uppercase text-slate-700 text-[10px] mb-1">⏰ Hora *</label>
+              <input id="pc-time" type="text" required placeholder="08:30 AM" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-mono font-bold text-center" />
+            </div>
           </div>
-          <div class="sm:col-span-3">
-            <label class="block font-black uppercase text-amber-900 text-[10px] mb-1">💲 Precio Servicio (RD$)</label>
-            <input id="pc-service-price" type="number" step="0.01" min="0" required class="w-full px-3 py-2 rounded-xl border-2 border-amber-400 bg-white font-mono font-black text-sm text-teal-900" />
-          </div>
-          <div class="sm:col-span-2">
-            <label class="block font-black uppercase text-slate-700 text-[10px] mb-1">📅 Fecha de Toma *</label>
-            <input id="pc-date" type="date" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-mono font-bold" />
-          </div>
-          <div class="sm:col-span-2">
-            <label class="block font-black uppercase text-slate-700 text-[10px] mb-1">⏰ Hora de Toma *</label>
-            <input id="pc-time" type="text" required placeholder="08:30 AM" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-mono font-bold text-center" />
+
+          <!-- Selector Rápido: Todos los Parámetros o Individuales -->
+          <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-amber-200/80 text-[11px]">
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-teal-600 text-white font-extrabold cursor-pointer shadow-2xs">
+              <input type="checkbox" id="pc-chk-all-params" onchange="toggleAllPharmaCareParams(this.checked)" class="rounded text-teal-900" />
+              <span>⭐ Tomar Todos los Parámetros</span>
+            </label>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-amber-300 font-bold text-slate-800 cursor-pointer">
+              <input type="checkbox" id="pc-srv-pa" checked onchange="syncPharmaCareParamCheckboxes()" class="rounded text-rose-600" />
+              <span>🩺 Presión + Pulso</span>
+            </label>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-amber-300 font-bold text-slate-800 cursor-pointer">
+              <input type="checkbox" id="pc-srv-glic" onchange="syncPharmaCareParamCheckboxes()" class="rounded text-indigo-600" />
+              <span>🩸 Glicemia</span>
+            </label>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-amber-300 font-bold text-slate-800 cursor-pointer">
+              <input type="checkbox" id="pc-srv-peso" onchange="syncPharmaCareParamCheckboxes()" class="rounded text-teal-600" />
+              <span>⚖️ Peso / Talla / IMC</span>
+            </label>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-amber-300 font-bold text-slate-800 cursor-pointer">
+              <input type="checkbox" id="pc-srv-spo2" onchange="syncPharmaCareParamCheckboxes()" class="rounded text-sky-600" />
+              <span>🫁 SpO₂ + 🌡️ Temp.</span>
+            </label>
           </div>
         </div>
 
@@ -4999,7 +5030,7 @@
                 </select>
               </div>
             </div>
-            <div class="grid grid-cols-3 gap-2 pt-1">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <div>
                 <label class="block text-[10px] font-bold text-slate-600 mb-0.5">⚖️ Peso (kg)</label>
                 <input id="pc-peso" type="number" step="0.1" placeholder="70.5" oninput="updateLivePharmaCareClassification()" class="w-full px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-mono font-bold" />
@@ -5009,8 +5040,12 @@
                 <input id="pc-talla" type="number" step="0.1" placeholder="168" oninput="updateLivePharmaCareClassification()" class="w-full px-2 py-1.5 rounded-lg border border-teal-300 bg-white font-mono font-bold" />
               </div>
               <div>
-                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">🫁 SpO2 (%)</label>
-                <input id="pc-spo2" type="number" min="50" max="100" placeholder="98" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono" />
+                <label class="block text-[10px] font-bold text-slate-600 mb-0.5">🫁 SpO₂ (%)</label>
+                <input id="pc-spo2" type="number" min="50" max="100" placeholder="98" class="w-full px-2 py-1.5 rounded-lg border border-sky-300 bg-white font-mono font-bold" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-slate-600 mb-0.5">🌡️ Temp. (°C)</label>
+                <input id="pc-temp" type="number" step="0.1" min="33" max="43" placeholder="36.6" class="w-full px-2 py-1.5 rounded-lg border border-amber-300 bg-white font-mono font-bold" />
               </div>
             </div>
           </div>
@@ -5020,7 +5055,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label class="block font-bold text-slate-700 mb-1">Método de Pago del Servicio</label>
-            <select id="pc-payment-method" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white">
+            <select id="pc-payment-method" onchange="updatePharmaCareChargeBtnLabel()" class="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white">
               <option value="EFECTIVO">💵 Efectivo (Pagado en Caja)</option>
               <option value="TARJETA">💳 Tarjeta</option>
               <option value="TRANSFERENCIA">🏦 Transferencia</option>
@@ -5048,8 +5083,8 @@
             <button type="button" onclick="submitPharmaCareRecord(event, true)" class="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold shadow transition flex items-center gap-1.5 cursor-pointer">
               <span>🛒</span> <span>Guardar y Cargar al Carrito POS</span>
             </button>
-            <button type="submit" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black shadow-lg transition flex items-center gap-1.5 cursor-pointer">
-              <span>🖨️</span> <span>Guardar, Cobrar e Imprimir para el Paciente</span>
+            <button id="pc-btn-charge-submit" type="submit" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black shadow-lg transition flex items-center gap-1.5 cursor-pointer">
+              <span>💰</span> <span id="pc-btn-charge-text">Cobrar Servicio e Imprimir</span>
             </button>
           </div>
         </div>
@@ -5841,23 +5876,48 @@
       </div>
 
       <!-- Barra de Resumen y Acciones del Regente -->
-      <div class="p-4 bg-purple-50/60 border-b border-purple-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div class="flex items-center gap-3">
-          <div class="p-2 rounded-xl bg-white border border-purple-200 shadow-2xs">
-            <span class="text-[10px] text-slate-500 font-bold uppercase block">Regente Responsable:</span>
-            <span id="psico-regente-name" class="font-extrabold text-purple-950">Dra. Elena Rosario (Exequátur #8492)</span>
+      <div class="p-4 bg-purple-50/60 border-b border-purple-200 space-y-2.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="p-2.5 rounded-xl bg-white border border-purple-200 shadow-2xs flex items-center gap-2.5">
+              <div>
+                <span class="text-[10px] text-slate-500 font-bold uppercase block">Regente Responsable:</span>
+                <span id="psico-regente-name" class="font-extrabold text-purple-950">Sin regente configurado</span>
+              </div>
+              <button type="button" onclick="togglePsicoRegenteEditor()" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-900 font-extrabold text-[10px] cursor-pointer transition">
+                ✏️ Configurar Regente
+              </button>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white border border-purple-200 shadow-2xs">
+              <span class="text-[10px] text-slate-500 font-bold uppercase block">Ubicación Custodia:</span>
+              <span class="font-extrabold text-slate-800">🔐 Gaveta de Seguridad / Caja Fuerte</span>
+            </div>
           </div>
-          <div class="p-2 rounded-xl bg-white border border-purple-200 shadow-2xs">
-            <span class="text-[10px] text-slate-500 font-bold uppercase block">Ubicación Custodia:</span>
-            <span class="font-extrabold text-slate-800">🔐 Gaveta de Seguridad / Caja Fuerte</span>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="loadPosPsicotropicosLibro()" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-purple-950 border border-purple-300 font-black shadow-2xs flex items-center gap-1.5 transition cursor-pointer">
+              <span>🔄</span> <span>Actualizar Libro</span>
+            </button>
+            <button type="button" onclick="togglePsicoNewEntryForm()" class="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-black shadow flex items-center gap-1.5 transition cursor-pointer">
+              <span>➕</span> <span>Registrar Entrada / Ajuste</span>
+            </button>
           </div>
         </div>
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="loadPosPsicotropicosLibro()" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-purple-950 border border-purple-300 font-black shadow-2xs flex items-center gap-1.5 transition cursor-pointer">
-            <span>🔄</span> <span>Actualizar Libro</span>
+
+        <!-- Editor rápido del Regente Real de la Farmacia -->
+        <div id="psico-regente-editor" class="hidden p-3 rounded-2xl bg-white border-2 border-purple-300 shadow-xs flex flex-wrap items-end gap-2">
+          <div class="flex-1 min-w-[200px]">
+            <label class="block text-[10px] font-extrabold text-purple-900 uppercase mb-0.5">Nombre Completo del Regente Farmacéutico *</label>
+            <input id="psico-edit-regente-nombre" type="text" placeholder="Ej. Lic. / Dra. Nombre Real" class="w-full px-3 py-1.5 rounded-xl border border-purple-300 font-bold text-xs text-slate-900" />
+          </div>
+          <div class="w-44">
+            <label class="block text-[10px] font-extrabold text-purple-900 uppercase mb-0.5">No. Exequátur</label>
+            <input id="psico-edit-regente-exequatur" type="text" placeholder="Ej. 12345" class="w-full px-3 py-1.5 rounded-xl border border-purple-300 font-mono font-bold text-xs text-slate-900" />
+          </div>
+          <button type="button" onclick="savePsicoRealRegente()" class="px-4 py-1.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-extrabold text-xs cursor-pointer">
+            💾 Guardar Regente
           </button>
-          <button type="button" onclick="togglePsicoNewEntryForm()" class="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-black shadow flex items-center gap-1.5 transition cursor-pointer">
-            <span>➕</span> <span>Registrar Entrada / Ajuste</span>
+          <button type="button" onclick="togglePsicoRegenteEditor()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer">
+            Cancelar
           </button>
         </div>
       </div>
@@ -5901,7 +5961,7 @@
             </div>
             <div>
               <label class="block font-bold text-slate-700 mb-1">Paciente / Cédula</label>
-              <input id="psico-form-paciente" type="text" placeholder="Carlos Morales (402-1234567-1)" class="w-full p-2 rounded-xl border border-slate-300 bg-white" />
+              <input id="psico-form-paciente" type="text" placeholder="Nombre o Cédula del paciente" class="w-full p-2 rounded-xl border border-slate-300 bg-white" />
             </div>
             <div>
               <label class="block font-bold text-slate-700 mb-1">Observaciones Sanitarias</label>
@@ -6001,7 +6061,8 @@
 
         <div>
           <label class="block font-bold text-slate-700 mb-0.5">Cédula del Paciente / Comprador *</label>
-          <input id="psico-auth-cedula" type="text" required placeholder="402-XXXXXXX-X" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-mono" />
+          <input id="psico-auth-cedula" type="text" required placeholder="402-XXXXXXX-X" oninput="debouncedGlobalCedulaLookup(this.value, { altNameId: 'pos-client-name', phoneId: 'pos-client-phone', statusId: 'psico-auth-cedula-status' })" class="w-full p-2.5 rounded-xl border border-slate-300 bg-white font-mono" />
+          <p id="psico-auth-cedula-status" class="hidden text-[10px] font-bold text-teal-700 mt-1"></p>
         </div>
 
         <div class="p-3 bg-amber-50 rounded-2xl border border-amber-200 space-y-1.5">
@@ -6401,7 +6462,7 @@
     </div>
   </div>
 
-  <script src="/sistema_farmacia.js?v=35"></script>
+  <script src="/sistema_farmacia.js?v=37"></script>
   <script src="/keep_alive_render.js"></script>
   <script src="/farma_backup.js?v=3"></script>
   <!-- MODAL: COMPARTIR LINK DIRECTO Y CÓDIGO QR DE LA FARMACIA -->

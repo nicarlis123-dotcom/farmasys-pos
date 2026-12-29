@@ -392,6 +392,11 @@ class DatabaseManager:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_f} REAL NOT NULL DEFAULT 0.0;")
                 except Exception:
                     pass
+            for col_t in ("regente_nombre", "regente_exequatur"):
+                try:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_t} TEXT NOT NULL DEFAULT '';")
+                except Exception:
+                    pass
         for col_p, col_def in (
             ("telefono", "TEXT DEFAULT ''"),
             ("vehiculo", "TEXT DEFAULT ''"),
@@ -403,6 +408,10 @@ class DatabaseManager:
                 conn.execute(f"ALTER TABLE personal_farmacia ADD COLUMN {col_p} {col_def};")
             except Exception:
                 pass
+        try:
+            conn.execute("ALTER TABLE registros_atencion_farmaceutica ADD COLUMN temperatura_c REAL DEFAULT NULL;")
+        except Exception:
+            pass
 
         try:
             conn.execute("""
@@ -537,7 +546,8 @@ class DatabaseManager:
                         (1, "TOMA_PRESION", "Toma de Presión Arterial (PA + Pulso)", "Medición clínica de tensión arterial sistólica/diastólica y frecuencia cardíaca con entrega de reporte impreso", 50.0, "🩺"),
                         (1, "TOMA_GLICEMIA", "Toma de Glicemia Capilar (Glucometría)", "Prueba rápida de glucosa en sangre capilar (incluye lanceta, tira reactiva y reporte impreso)", 150.0, "🩸"),
                         (1, "COMBO_PRESION_GLICEMIA", "Control Crónico: Presión Arterial + Glicemia", "Evaluación combinada de tensión arterial, pulso y glicemia capilar para pacientes crónicos", 175.0, "❤️‍🩹"),
-                        (1, "ATENCION_FARMACEUTICA", "Atención Farmacéutica y Control de Peso / Signos", "Seguimiento farmacoterapéutico, adherencia a medicamentos crónicos, peso y signos vitales", 100.0, "📋")
+                        (1, "ATENCION_FARMACEUTICA", "Atención Farmacéutica y Control de Peso / Signos", "Seguimiento farmacoterapéutico, adherencia a medicamentos crónicos, peso y signos vitales", 100.0, "📋"),
+                        (1, "TODOS_PARAMETROS", "Evaluación Completa: Todos los Parámetros", "Toma completa de Presión Arterial, Pulso, Glicemia Capilar, Peso/Talla/IMC, Saturación O₂ y Temperatura", 250.0, "⭐")
                     ]
                 )
         except Exception:
@@ -2613,7 +2623,15 @@ class DatabaseManager:
         exequatur = str(data.get("medico_exequatur", "")).strip()
         paciente = str(data.get("paciente_nombre", "")).strip()
         cedula = str(data.get("paciente_cedula", "")).strip()
-        regente = str(data.get("regente_responsable", "Dra. Elena Rosario (Regente)")).strip()
+        regente = str(data.get("regente_responsable") or "").strip()
+        if not regente:
+            cfg_reg = self.get_pharmacy_config(fid)
+            r_nom = str(cfg_reg.get("regente_nombre") or "").strip()
+            r_ex = str(cfg_reg.get("regente_exequatur") or "").strip()
+            if r_nom:
+                regente = f"{r_nom} (Exequátur #{r_ex})" if r_ex else r_nom
+            else:
+                regente = "Regente no configurado"
         obs = str(data.get("observaciones", "")).strip()
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -3383,6 +3401,8 @@ class DatabaseManager:
             d["envio_gratis_desde_rd"] = round(float(d.get("envio_gratis_desde_rd") or 0.0), 2)
             d["lat_farmacia"] = float(d.get("lat_farmacia") or 0.0)
             d["lng_farmacia"] = float(d.get("lng_farmacia") or 0.0)
+            d["regente_nombre"] = str(d.get("regente_nombre") or "").strip()
+            d["regente_exequatur"] = str(d.get("regente_exequatur") or "").strip()
 
             return d
 
@@ -3428,6 +3448,8 @@ class DatabaseManager:
             lng_farm_val = float(cfg.get("lng_farmacia", current.get("lng_farmacia", 0.0)) or 0.0)
         except (ValueError, TypeError):
             lng_farm_val = 0.0
+        regente_nom_val = str(cfg.get("regente_nombre", current.get("regente_nombre", "")) or "").strip()
+        regente_exeq_val = str(cfg.get("regente_exequatur", current.get("regente_exequatur", "")) or "").strip()
 
 
 
@@ -3494,7 +3516,8 @@ class DatabaseManager:
                         twilio_account_sid = ?, twilio_auth_token = ?, public_base_url = ?, horario = ?,
 
                         pago_tarjeta_activo = ?, envio_domicilio_activo = ?, seguro_medico_activo = ?,
-                        tarifa_envio_rd = ?, envio_gratis_desde_rd = ?, lat_farmacia = ?, lng_farmacia = ?
+                        tarifa_envio_rd = ?, envio_gratis_desde_rd = ?, lat_farmacia = ?, lng_farmacia = ?,
+                        regente_nombre = ?, regente_exequatur = ?
 
                     WHERE id = ?
 
@@ -3516,6 +3539,7 @@ class DatabaseManager:
 
                         pago_tarjeta_val, envio_domicilio_val, seguro_medico_val,
                         tarifa_envio_val, envio_gratis_val, lat_farm_val, lng_farm_val,
+                        regente_nom_val, regente_exeq_val,
 
                         fid,
 
@@ -8571,51 +8595,100 @@ class DatabaseManager:
             return {"ok": False, "found": False}
 
         clean_digits = "".join(filter(str.isdigit, q))
+        norm_sql = lambda col: f"REPLACE(REPLACE(REPLACE(COALESCE({col}, ''), '-', ''), ' ', ''), '.', '')"
         p_row = None
         try:
             with self._get_connection() as master_conn:
-                p_row = master_conn.execute(
-                    """
-                    SELECT * FROM pacientes_usuarios
-                    WHERE activo = 1 AND (
-                        LOWER(nombre_completo) LIKE ? OR
-                        telefono LIKE ? OR
-                        REPLACE(REPLACE(cedula, '-', ''), ' ', '') LIKE ?
-                    )
-                    LIMIT 1
-                    """,
-                    (f"%{q}%", f"%{clean_digits or q}%", f"%{clean_digits or q}%")
-                ).fetchone()
+                if len(clean_digits) >= 6:
+                    p_row = master_conn.execute(
+                        f"SELECT * FROM pacientes_usuarios WHERE activo = 1 AND {norm_sql('cedula')} = ? LIMIT 1",
+                        (clean_digits,),
+                    ).fetchone()
+                if not p_row:
+                    p_row = master_conn.execute(
+                        f"""
+                        SELECT * FROM pacientes_usuarios
+                        WHERE activo = 1 AND (
+                            {norm_sql('cedula')} LIKE ? OR
+                            {norm_sql('telefono')} LIKE ? OR
+                            LOWER(nombre_completo) LIKE ?
+                        )
+                        LIMIT 1
+                        """,
+                        (f"%{clean_digits or q}%", f"%{clean_digits or q}%", f"%{q}%")
+                    ).fetchone()
         except Exception:
             p_row = None
 
         with self._get_connection(farmacia_id=fid) as conn:
             # 2. Buscar en pacientes_cronicos
-            c_row = conn.execute(
-                """
-                SELECT * FROM pacientes_cronicos
-                WHERE farmacia_id = ? AND activo = 1 AND (
-                    LOWER(paciente_nombre) LIKE ? OR
-                    paciente_telefono LIKE ? OR
-                    REPLACE(REPLACE(paciente_cedula, '-', ''), ' ', '') LIKE ?
-                )
-                ORDER BY id DESC
-                LIMIT 1
-                """,
-                (fid, f"%{q}%", f"%{clean_digits or q}%", f"%{clean_digits or q}%")
-            ).fetchone()
+            c_row = None
+            if len(clean_digits) >= 6:
+                c_row = conn.execute(
+                    f"SELECT * FROM pacientes_cronicos WHERE farmacia_id = ? AND activo = 1 AND {norm_sql('paciente_cedula')} = ? ORDER BY id DESC LIMIT 1",
+                    (fid, clean_digits),
+                ).fetchone()
+            if not c_row:
+                c_row = conn.execute(
+                    f"""
+                    SELECT * FROM pacientes_cronicos
+                    WHERE farmacia_id = ? AND activo = 1 AND (
+                        {norm_sql('paciente_cedula')} LIKE ? OR
+                        {norm_sql('paciente_telefono')} LIKE ? OR
+                        LOWER(paciente_nombre) LIKE ?
+                    )
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (fid, f"%{clean_digits or q}%", f"%{clean_digits or q}%", f"%{q}%")
+                ).fetchone()
 
-            if not p_row and not c_row:
+            # 3. Buscar en otras tablas locales (Fidelidad, Signos Vitales, Deudores, Recetas, Psicotrópicos)
+            extra_nom, extra_tel, extra_ced, extra_pts = "", "", "", 0
+            if len(clean_digits) >= 6 or (not p_row and not c_row):
+                like_tok = f"%{clean_digits or q}%"
+                fallback_queries = [
+                    ("SELECT patient_name AS n, patient_phone AS t, patient_cedula AS c, points_balance AS pts FROM loyalty_familia_davalsi WHERE ({nc} = ? OR {nc} LIKE ? OR {nt} LIKE ? OR LOWER(patient_name) LIKE ?) ORDER BY id DESC LIMIT 1", "patient_cedula", "patient_phone", False),
+                    ("SELECT paciente_nombre AS n, paciente_telefono AS t, paciente_cedula AS c, 0 AS pts FROM registros_atencion_farmaceutica WHERE farmacia_id = ? AND ({nc} = ? OR {nc} LIKE ? OR {nt} LIKE ? OR LOWER(paciente_nombre) LIKE ?) ORDER BY id DESC LIMIT 1", "paciente_cedula", "paciente_telefono", True),
+                    ("SELECT cliente_nombre AS n, cliente_telefono AS t, cedula AS c, 0 AS pts FROM deudores WHERE farmacia_id = ? AND ({nc} = ? OR {nc} LIKE ? OR {nt} LIKE ? OR LOWER(cliente_nombre) LIKE ?) ORDER BY id DESC LIMIT 1", "cedula", "cliente_telefono", True),
+                    ("SELECT paciente_nombre AS n, paciente_telefono AS t, paciente_cedula AS c, 0 AS pts FROM recetas_medicas WHERE farmacia_id = ? AND ({nc} = ? OR {nc} LIKE ? OR {nt} LIKE ? OR LOWER(paciente_nombre) LIKE ?) ORDER BY id DESC LIMIT 1", "paciente_cedula", "paciente_telefono", True),
+                    ("SELECT paciente_nombre AS n, '' AS t, paciente_cedula AS c, 0 AS pts FROM libro_psicotropicos WHERE farmacia_id = ? AND ({nc} = ? OR {nc} LIKE ? OR LOWER(paciente_nombre) LIKE ?) ORDER BY id DESC LIMIT 1", "paciente_cedula", "", True),
+                ]
+                for sql_tpl, col_c, col_t, has_fid in fallback_queries:
+                    try:
+                        if col_t:
+                            params = (fid, clean_digits or q, like_tok, like_tok, f"%{q}%") if has_fid else (clean_digits or q, like_tok, like_tok, f"%{q}%")
+                            r = conn.execute(
+                                sql_tpl.format(nc=norm_sql(col_c), nt=norm_sql(col_t)),
+                                params,
+                            ).fetchone()
+                        else:
+                            r = conn.execute(
+                                sql_tpl.format(nc=norm_sql(col_c)),
+                                (fid, clean_digits or q, like_tok, f"%{q}%"),
+                            ).fetchone()
+                        if r:
+                            if not extra_nom and r["n"]:
+                                extra_nom = str(r["n"]).strip()
+                            if not extra_tel and r["t"]:
+                                extra_tel = str(r["t"]).strip()
+                            if not extra_ced and r["c"]:
+                                extra_ced = str(r["c"]).strip()
+                            if r["pts"]:
+                                extra_pts = max(extra_pts, int(r["pts"]))
+                    except Exception:
+                        pass
+
+            if not p_row and not c_row and not extra_nom:
                 return {"ok": True, "found": False, "message": "Paciente no registrado previamente."}
 
-            nombre = (p_row["nombre_completo"] if p_row else c_row["paciente_nombre"])
-            telefono = (p_row["telefono"] if p_row else c_row["paciente_telefono"])
-            cedula = (p_row["cedula"] if p_row and "cedula" in p_row.keys() else (c_row["paciente_cedula"] if c_row else ""))
+            nombre = (p_row["nombre_completo"] if p_row and p_row["nombre_completo"] else (c_row["paciente_nombre"] if c_row and c_row["paciente_nombre"] else extra_nom))
+            telefono = (p_row["telefono"] if p_row and p_row["telefono"] else (c_row["paciente_telefono"] if c_row and c_row["paciente_telefono"] else extra_tel))
+            cedula = (p_row["cedula"] if p_row and "cedula" in p_row.keys() and p_row["cedula"] else (c_row["paciente_cedula"] if c_row and c_row["paciente_cedula"] else extra_ced))
 
             # Determinar plan frecuente
-            plan_nombre = "Plan Paciente Frecuente"
+            plan_nombre = "Familia Davalsi"
             descuento_pct = 5.0
-            puntos = 0
+            puntos = extra_pts
 
             p_dict = dict(p_row) if p_row else {}
             if p_dict:
@@ -9017,6 +9090,23 @@ class DatabaseManager:
         except (ValueError, TypeError):
             fid = 1
         with self._get_connection(farmacia_id=fid) as conn:
+            try:
+                has_all = conn.execute(
+                    "SELECT id FROM tarifas_atencion_farmaceutica WHERE codigo_servicio = 'TODOS_PARAMETROS' LIMIT 1"
+                ).fetchone()
+                if not has_all:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO tarifas_atencion_farmaceutica
+                        (farmacia_id, codigo_servicio, nombre_servicio, descripcion, precio_rd, icono, activo)
+                        VALUES (?, 'TODOS_PARAMETROS', 'Evaluación Completa: Todos los Parámetros',
+                                'Toma completa de Presión Arterial, Pulso, Glicemia Capilar, Peso/Talla/IMC, Saturación O₂ y Temperatura',
+                                250.0, '⭐', 1)
+                        """,
+                        (fid,),
+                    )
+            except Exception:
+                pass
             rows = conn.execute(
                 "SELECT * FROM tarifas_atencion_farmaceutica WHERE farmacia_id = ? ORDER BY id ASC",
                 (fid,)
@@ -9186,6 +9276,7 @@ class DatabaseManager:
         talla = round(talla_raw * 100.0, 1) if (talla_raw and talla_raw < 3.0) else talla_raw
         imc_val, clasif_imc = self.classify_bmi(peso, talla)
         spo2 = int(data["saturacion_o2"]) if data.get("saturacion_o2") not in (None, "", 0, "0") else None
+        temp_c = float(data["temperatura_c"]) if data.get("temperatura_c") not in (None, "", 0, "0") else None
         observaciones = str(data.get("observaciones", "")).strip()
         atendido_por = str(data.get("atendido_por", "Farmacéutico de Turno")).strip() or "Farmacéutico de Turno"
 
@@ -9247,8 +9338,16 @@ class DatabaseManager:
                 resumen_clinico = []
                 if sis and dia:
                     resumen_clinico.append(f"PA: {sis}/{dia} mmHg")
+                if pulso:
+                    resumen_clinico.append(f"Pulso: {pulso} lpm")
                 if glicemia:
                     resumen_clinico.append(f"Glicemia: {glicemia:g} mg/dL")
+                if peso:
+                    resumen_clinico.append(f"Peso: {peso:g} kg")
+                if spo2:
+                    resumen_clinico.append(f"SpO2: {spo2}%")
+                if temp_c:
+                    resumen_clinico.append(f"Temp: {temp_c:g}°C")
                 det_txt = " | ".join(resumen_clinico)
                 conn.execute(
                     """
@@ -9262,6 +9361,7 @@ class DatabaseManager:
                     (tx_id, f"[SERVICIO] {nombre_servicio}", precio_cobrado, precio_cobrado, det_txt)
                 )
 
+            self._ensure_service_columns(conn)
             cur = conn.execute(
                 """
                 INSERT INTO registros_atencion_farmaceutica (
@@ -9271,9 +9371,9 @@ class DatabaseManager:
                     fecha_toma, hora_toma, presion_sistolica, presion_diastolica,
                     pulso_bpm, brazo_toma, postura_paciente, clasificacion_pa,
                     glicemia_mg_dl, condicion_ayuno, clasificacion_glicemia,
-                    peso_kg, talla_cm, imc, clasificacion_imc, saturacion_o2, observaciones, atendido_por,
+                    peso_kg, talla_cm, imc, clasificacion_imc, saturacion_o2, temperatura_c, observaciones, atendido_por,
                     precio_cobrado, metodo_pago, estado_pago, transaccion_id, fecha_creacion
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fid, codigo_atencion, paciente_cronico_id, paciente_nombre,
@@ -9282,7 +9382,7 @@ class DatabaseManager:
                     fecha_toma, hora_toma, sis, dia,
                     pulso, brazo, postura, clasif_pa,
                     glicemia, cond_ayuno, clasif_glicemia,
-                    peso, talla, imc_val, clasif_imc, spo2, observaciones, atendido_por,
+                    peso, talla, imc_val, clasif_imc, spo2, temp_c, observaciones, atendido_por,
                     precio_cobrado, metodo_pago, estado_pago, tx_id, fecha_creacion
                 )
             )
