@@ -179,6 +179,15 @@ class DatabaseManager:
         except Exception:
             pass
 
+        # Asegurar columna owner_group_id en farmacias_directorio para vincular sucursales del mismo dueño
+        # (cada sucursal mantiene siempre su propia base de datos SQLite totalmente independiente)
+        try:
+            dir_cols = [col[1] for col in conn.execute("PRAGMA table_info(farmacias_directorio)").fetchall()]
+            if dir_cols and "owner_group_id" not in dir_cols:
+                conn.execute("ALTER TABLE farmacias_directorio ADD COLUMN owner_group_id TEXT DEFAULT ''")
+        except Exception:
+            pass
+
         # Asegurar columna ultimo_acceso para el registro de uso e inactividad
         for tbl in ("personal_farmacia", "pacientes_usuarios", "pacientes", "farmacias", "farmacias_directorio"):
             try:
@@ -378,11 +387,22 @@ class DatabaseManager:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} INTEGER NOT NULL DEFAULT 1;")
                 except Exception:
                     pass
-            for col_f in ("tarifa_envio_rd", "envio_gratis_desde_rd"):
+            for col_f in ("tarifa_envio_rd", "envio_gratis_desde_rd", "lat_farmacia", "lng_farmacia"):
                 try:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_f} REAL NOT NULL DEFAULT 0.0;")
                 except Exception:
                     pass
+        for col_p, col_def in (
+            ("telefono", "TEXT DEFAULT ''"),
+            ("vehiculo", "TEXT DEFAULT ''"),
+            ("lat_actual", "REAL DEFAULT 0.0"),
+            ("lng_actual", "REAL DEFAULT 0.0"),
+            ("ultima_senal_gps", "TEXT DEFAULT ''"),
+        ):
+            try:
+                conn.execute(f"ALTER TABLE personal_farmacia ADD COLUMN {col_p} {col_def};")
+            except Exception:
+                pass
 
         try:
             conn.execute("""
@@ -600,7 +620,7 @@ class DatabaseManager:
                 cliente_nombre TEXT NOT NULL,
                 cliente_telefono TEXT NOT NULL,
                 cliente_direccion TEXT NOT NULL,
-                repartidor_nombre TEXT NOT NULL DEFAULT 'Pedro Ramírez',
+                repartidor_nombre TEXT NOT NULL DEFAULT 'Repartidor Asignado',
                 repartidor_telefono TEXT NOT NULL DEFAULT '809-555-8899',
                 repartidor_vehiculo TEXT NOT NULL DEFAULT 'Motocicleta Honda C-90 (Placa K-084213)',
                 estado_delivery TEXT NOT NULL DEFAULT 'EN_CAMINO',
@@ -1133,7 +1153,8 @@ class DatabaseManager:
                     pago_tarjeta_activo INTEGER NOT NULL DEFAULT 1,
                     envio_domicilio_activo INTEGER NOT NULL DEFAULT 1,
                     seguro_medico_activo INTEGER NOT NULL DEFAULT 1,
-                    ultimo_acceso TEXT DEFAULT NULL
+                    ultimo_acceso TEXT DEFAULT NULL,
+                    owner_group_id TEXT DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS farmacias (
@@ -2115,6 +2136,10 @@ class DatabaseManager:
                     db_filename = row["db_filename"]
 
                     mconn.execute("DELETE FROM farmacias_directorio WHERE id = ?", (fid,))
+                    try:
+                        mconn.execute("DELETE FROM farmacias WHERE id = ?", (fid,))
+                    except Exception:
+                        pass
 
 
 
@@ -2137,6 +2162,251 @@ class DatabaseManager:
 
 
         return {"deleted_id": fid, "nombre": nombre, "uuid": uuid_f}
+
+    # =========================================================================
+    # SUCURSALES VINCULADAS DEL MISMO DUEÑO (BASES DE DATOS 100% SEPARADAS)
+    # =========================================================================
+
+    def _get_owner_group_id(self, farmacia_id: int) -> str:
+        if not os.path.isfile(self.master_db_path):
+            return ""
+        with self._get_connection() as mconn:
+            row = mconn.execute(
+                "SELECT owner_group_id FROM farmacias_directorio WHERE id = ? AND activa = 1",
+                (int(farmacia_id),),
+            ).fetchone()
+            return str(row["owner_group_id"] or "").strip() if row else ""
+
+    def get_linked_branches(self, farmacia_id: int) -> Dict[str, Any]:
+        fid = int(farmacia_id)
+        if not os.path.isfile(self.master_db_path):
+            return {"owner_group_id": "", "branches": []}
+        with self._get_connection() as mconn:
+            cur = mconn.execute(
+                """
+                SELECT id, codigo, nombre, ciudad_sector, direccion, telefono, telefono_whatsapp, horario, owner_group_id
+                FROM farmacias_directorio
+                WHERE id = ? AND activa = 1
+                """,
+                (fid,),
+            ).fetchone()
+            if not cur:
+                return {"owner_group_id": "", "branches": []}
+            group_id = str(cur["owner_group_id"] or "").strip()
+            if not group_id:
+                d = dict(cur)
+                d["is_current"] = True
+                return {"owner_group_id": "", "branches": [d]}
+            rows = mconn.execute(
+                """
+                SELECT id, codigo, nombre, ciudad_sector, direccion, telefono, telefono_whatsapp, horario, owner_group_id
+                FROM farmacias_directorio
+                WHERE owner_group_id = ? AND activa = 1
+                ORDER BY id ASC
+                """,
+                (group_id,),
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["is_current"] = (int(d["id"]) == fid)
+                out.append(d)
+            return {"owner_group_id": group_id, "branches": out}
+
+    def are_branches_linked(self, farmacia_id_a: int, farmacia_id_b: int) -> bool:
+        a = int(farmacia_id_a)
+        b = int(farmacia_id_b)
+        if a == b:
+            return True
+        ga = self._get_owner_group_id(a)
+        gb = self._get_owner_group_id(b)
+        return bool(ga and gb and ga == gb)
+
+    def link_existing_branch(
+        self,
+        current_farmacia_id: int,
+        target_farmacia_id: int,
+        target_username: str,
+        target_password: str,
+    ) -> Dict[str, Any]:
+        cur_id = int(current_farmacia_id)
+        tgt_id = int(target_farmacia_id)
+        if cur_id == tgt_id:
+            raise ValueError("La sucursal seleccionada ya es tu sucursal actual.")
+
+        # Verificar credenciales de Administrador de la sucursal destino (prueba de mismo dueño)
+        auth_target = self.authenticate_pharmacy(
+            farmacia_id=tgt_id,
+            username=str(target_username or "").strip(),
+            clave_acceso=str(target_password or "").strip(),
+        )
+        target_role = str(auth_target.get("rol_actual") or "ADMINISTRADOR").upper()
+        if target_role not in ("ADMINISTRADOR", "ADMIN", "PROPIETARIO", "GERENTE"):
+            raise ValueError("Debes ingresar el usuario Administrador de la otra sucursal para vincularla.")
+
+        with self._get_connection() as mconn:
+            r_cur = mconn.execute(
+                "SELECT id, nombre, owner_group_id FROM farmacias_directorio WHERE id = ? AND activa = 1",
+                (cur_id,),
+            ).fetchone()
+            r_tgt = mconn.execute(
+                "SELECT id, nombre, owner_group_id FROM farmacias_directorio WHERE id = ? AND activa = 1",
+                (tgt_id,),
+            ).fetchone()
+            if not r_cur or not r_tgt:
+                raise ValueError("No se encontró una de las sucursales indicadas.")
+
+            g_cur = str(r_cur["owner_group_id"] or "").strip()
+            g_tgt = str(r_tgt["owner_group_id"] or "").strip()
+            final_group = g_cur or g_tgt or f"GRP-{uuid.uuid4().hex[:12].upper()}"
+
+            # Si ambas ya pertenecían a grupos distintos del mismo dueño, unificar sus grupos
+            if g_cur and g_tgt and g_cur != g_tgt:
+                mconn.execute(
+                    "UPDATE farmacias_directorio SET owner_group_id = ? WHERE owner_group_id = ?",
+                    (final_group, g_tgt),
+                )
+
+            mconn.execute(
+                "UPDATE farmacias_directorio SET owner_group_id = ? WHERE id IN (?, ?)",
+                (final_group, cur_id, tgt_id),
+            )
+
+        linked = self.get_linked_branches(cur_id)
+        return {
+            "owner_group_id": final_group,
+            "linked_branch": {"id": tgt_id, "nombre": r_tgt["nombre"]},
+            "branches": linked["branches"],
+        }
+
+    def create_linked_branch(self, current_farmacia_id: int, data: Dict[str, Any]) -> Dict[str, Any]:
+        cur_id = int(current_farmacia_id)
+        new_ph = self.create_pharmacy(data)
+        new_id = int(new_ph["id"])
+
+        with self._get_connection() as mconn:
+            r_cur = mconn.execute(
+                "SELECT owner_group_id FROM farmacias_directorio WHERE id = ? AND activa = 1",
+                (cur_id,),
+            ).fetchone()
+            group_id = str(r_cur["owner_group_id"] or "").strip() if r_cur else ""
+            if not group_id:
+                group_id = f"GRP-{uuid.uuid4().hex[:12].upper()}"
+            mconn.execute(
+                "UPDATE farmacias_directorio SET owner_group_id = ? WHERE id IN (?, ?)",
+                (group_id, cur_id, new_id),
+            )
+
+        linked = self.get_linked_branches(cur_id)
+        return {
+            "owner_group_id": group_id,
+            "pharmacy": new_ph,
+            "branches": linked["branches"],
+        }
+
+    def unlink_branch(self, current_farmacia_id: int, target_farmacia_id: int) -> Dict[str, Any]:
+        cur_id = int(current_farmacia_id)
+        tgt_id = int(target_farmacia_id)
+        if not self.are_branches_linked(cur_id, tgt_id):
+            raise ValueError("Solo puedes desvincular sucursales que pertenezcan a tu grupo vinculado.")
+        with self._get_connection() as mconn:
+            mconn.execute(
+                "UPDATE farmacias_directorio SET owner_group_id = '' WHERE id = ?",
+                (tgt_id,),
+            )
+            # Si queda solo 1 sucursal en el grupo, limpiar también su group_id
+            g_cur = self._get_owner_group_id(cur_id)
+            if g_cur:
+                rem = mconn.execute(
+                    "SELECT COUNT(*) FROM farmacias_directorio WHERE owner_group_id = ? AND activa = 1",
+                    (g_cur,),
+                ).fetchone()[0]
+                if rem <= 1:
+                    mconn.execute(
+                        "UPDATE farmacias_directorio SET owner_group_id = '' WHERE owner_group_id = ?",
+                        (g_cur,),
+                    )
+        return self.get_linked_branches(cur_id)
+
+    def check_linked_branches_stock(self, current_farmacia_id: int, query: str) -> List[Dict[str, Any]]:
+        """
+        Consulta SOLO LECTURA del stock disponible en otras sucursales vinculadas del mismo dueño.
+        Cada sucursal se consulta en su propia base de datos SQLite separada (sin mezclar bases).
+        """
+        import unicodedata
+
+        def _norm(s: str) -> str:
+            s2 = unicodedata.normalize("NFD", str(s or "").lower())
+            return "".join(ch for ch in s2 if unicodedata.category(ch) != "Mn").strip()
+
+        q_clean = _norm(query)
+        linked = self.get_linked_branches(int(current_farmacia_id))
+        sisters = [b for b in linked["branches"] if not b.get("is_current")]
+        results: List[Dict[str, Any]] = []
+
+        for b in sisters:
+            bid = int(b["id"])
+            matches: List[Dict[str, Any]] = []
+            try:
+                with self._get_connection(farmacia_id=bid) as tconn:
+                    rows = tconn.execute(
+                        """
+                        SELECT id, codigo_barras, nombre_comercial, principio_activo, concentracion,
+                               unidad_minima_nombre, precio_base, unidades_por_blister, blisters_por_caja,
+                               unidades_por_caja, stock_total_unidades, ubicacion_anaquel, lote, fecha_vencimiento
+                        FROM productos
+                        WHERE farmacia_id = ? AND activo = 1 AND stock_total_unidades > 0
+                        ORDER BY nombre_comercial ASC
+                        """,
+                        (bid,),
+                    ).fetchall()
+                    for r in rows:
+                        d = dict(r)
+                        if q_clean:
+                            hay = " ".join([
+                                _norm(d.get("nombre_comercial", "")),
+                                _norm(d.get("principio_activo", "")),
+                                _norm(d.get("codigo_barras", "")),
+                                _norm(d.get("concentracion", "")),
+                            ])
+                            if q_clean not in hay:
+                                continue
+                        u_blist = max(1, int(d.get("unidades_por_blister") or 1))
+                        b_caja = max(1, int(d.get("blisters_por_caja") or 1))
+                        u_caja = InventoryMathEngine.resolve_units_per_box(u_blist, b_caja, d.get("unidades_por_caja"))
+                        stk = int(d.get("stock_total_unidades") or 0)
+                        matches.append({
+                            "id": d["id"],
+                            "codigo_barras": d.get("codigo_barras") or "",
+                            "nombre_comercial": d.get("nombre_comercial") or "",
+                            "principio_activo": d.get("principio_activo") or "",
+                            "concentracion": d.get("concentracion") or "",
+                            "unidad_minima_nombre": d.get("unidad_minima_nombre") or "Unidad",
+                            "precio_base": float(d.get("precio_base") or 0.0),
+                            "stock_total_unidades": stk,
+                            "unidades_por_caja": u_caja,
+                            "cajas_disponibles": stk // u_caja if u_caja > 1 else 0,
+                            "ubicacion_anaquel": d.get("ubicacion_anaquel") or "",
+                            "fecha_vencimiento": d.get("fecha_vencimiento") or "",
+                        })
+                        if len(matches) >= 30:
+                            break
+            except Exception:
+                matches = []
+
+            results.append({
+                "farmacia_id": bid,
+                "codigo": b.get("codigo") or "",
+                "nombre": b.get("nombre") or f"Sucursal #{bid}",
+                "ciudad_sector": b.get("ciudad_sector") or "",
+                "direccion": b.get("direccion") or "",
+                "telefono": b.get("telefono") or "",
+                "telefono_whatsapp": b.get("telefono_whatsapp") or "",
+                "total_encontrados": len(matches),
+                "matches": matches,
+            })
+
+        return results
 
 
 
@@ -3111,6 +3381,8 @@ class DatabaseManager:
             d["seguro_medico_activo"] = bool(d.get("seguro_medico_activo", 1))
             d["tarifa_envio_rd"] = round(float(d.get("tarifa_envio_rd") or 0.0), 2)
             d["envio_gratis_desde_rd"] = round(float(d.get("envio_gratis_desde_rd") or 0.0), 2)
+            d["lat_farmacia"] = float(d.get("lat_farmacia") or 0.0)
+            d["lng_farmacia"] = float(d.get("lng_farmacia") or 0.0)
 
             return d
 
@@ -3148,6 +3420,14 @@ class DatabaseManager:
             envio_gratis_val = max(0.0, round(float(cfg.get("envio_gratis_desde_rd", current.get("envio_gratis_desde_rd", 0.0)) or 0.0), 2))
         except (ValueError, TypeError):
             envio_gratis_val = 0.0
+        try:
+            lat_farm_val = float(cfg.get("lat_farmacia", current.get("lat_farmacia", 0.0)) or 0.0)
+        except (ValueError, TypeError):
+            lat_farm_val = 0.0
+        try:
+            lng_farm_val = float(cfg.get("lng_farmacia", current.get("lng_farmacia", 0.0)) or 0.0)
+        except (ValueError, TypeError):
+            lng_farm_val = 0.0
 
 
 
@@ -3214,7 +3494,7 @@ class DatabaseManager:
                         twilio_account_sid = ?, twilio_auth_token = ?, public_base_url = ?, horario = ?,
 
                         pago_tarjeta_activo = ?, envio_domicilio_activo = ?, seguro_medico_activo = ?,
-                        tarifa_envio_rd = ?, envio_gratis_desde_rd = ?
+                        tarifa_envio_rd = ?, envio_gratis_desde_rd = ?, lat_farmacia = ?, lng_farmacia = ?
 
                     WHERE id = ?
 
@@ -3235,7 +3515,7 @@ class DatabaseManager:
                         tw_sid_val, tw_tok_val, pub_url_val, horario_val,
 
                         pago_tarjeta_val, envio_domicilio_val, seguro_medico_val,
-                        tarifa_envio_val, envio_gratis_val,
+                        tarifa_envio_val, envio_gratis_val, lat_farm_val, lng_farm_val,
 
                         fid,
 
@@ -3621,9 +3901,20 @@ class DatabaseManager:
 
         stock_unidades = max(0, int(data.get("stock_total_unidades", 0)))
 
-        lote = str(data.get("lote", "LOT-2026-NEW")).strip() or "LOT-2026-NEW"
+        is_merch = bool(data.get("es_mercancia"))
+        raw_exp = str(data.get("fecha_vencimiento") or "").strip()
+        if not raw_exp:
+            fecha_vencimiento = "2099-12-31" if is_merch else "2027-12-31"
+        else:
+            fecha_vencimiento = raw_exp
 
-        fecha_vencimiento = str(data.get("fecha_vencimiento", "2027-12-31")).strip() or "2027-12-31"
+        raw_lote = str(data.get("lote") or "").strip()
+        if raw_lote:
+            lote = raw_lote
+        elif is_merch or fecha_vencimiento.startswith("209"):
+            lote = "SIN-VENC"
+        else:
+            lote = f"VENC-{fecha_vencimiento}"
 
 
 
@@ -3844,7 +4135,19 @@ class DatabaseManager:
 
 
 
+            old_barcode = str(row["codigo_barras"] or "").strip()
+            new_barcode = str(data.get("codigo_barras", old_barcode)).strip() or old_barcode
+            if new_barcode != old_barcode:
+                dup = conn.execute(
+                    "SELECT id FROM productos WHERE farmacia_id = ? AND codigo_barras = ? AND id != ?",
+                    (int(farmacia_id), new_barcode, int(producto_id)),
+                ).fetchone()
+                if dup:
+                    raise ValueError(f"Ya existe otro producto con el código de barras '{new_barcode}'.")
+
             diffs = []
+            if new_barcode != old_barcode:
+                diffs.append(("codigo_barras", old_barcode, new_barcode))
 
             if float(data.get("precio_base", row["precio_base"])) != float(row["precio_base"]):
 
@@ -3900,7 +4203,9 @@ class DatabaseManager:
 
                 UPDATE productos
 
-                SET nombre_comercial = ?,
+                SET codigo_barras = ?,
+
+                    nombre_comercial = ?,
 
                     principio_activo = ?,
 
@@ -3943,6 +4248,8 @@ class DatabaseManager:
                 """,
 
                 (
+
+                    new_barcode,
 
                     str(data.get("nombre_comercial", row["nombre_comercial"])).strip(),
 
@@ -3989,6 +4296,19 @@ class DatabaseManager:
                 ),
 
             )
+
+            if new_barcode != old_barcode:
+                try:
+                    conn.execute(
+                        "UPDATE inventario_lotes SET codigo_barras = ? WHERE producto_id = ? AND farmacia_id = ?",
+                        (new_barcode, int(producto_id), int(farmacia_id)),
+                    )
+                    conn.execute(
+                        "UPDATE productos_farmaceuticos SET codigo_barras = ? WHERE codigo_barras = ? AND farmacia_id = ?",
+                        (new_barcode, old_barcode, int(farmacia_id)),
+                    )
+                except Exception:
+                    pass
 
             updated = conn.execute("SELECT * FROM productos WHERE id = ?", (int(producto_id),)).fetchone()
 
@@ -4353,9 +4673,9 @@ class DatabaseManager:
 
 
 
-            nuevo_lote = (lote or "").strip() or row["lote"]
-
             nueva_fecha_venc = (fecha_vencimiento or "").strip() or row["fecha_vencimiento"]
+
+            nuevo_lote = (lote or "").strip() or (f"VENC-{nueva_fecha_venc}" if nueva_fecha_venc and not str(nueva_fecha_venc).startswith("209") else (row["lote"] or "SIN-VENC"))
 
             nuevo_precio = float(nuevo_precio_base) if nuevo_precio_base is not None and float(nuevo_precio_base) > 0 else float(row["precio_base"])
 
@@ -4667,6 +4987,169 @@ class DatabaseManager:
             updated = conn.execute("SELECT * FROM productos WHERE id = ?", (int(producto_id),)).fetchone()
 
             return self._enrich_product(updated)
+
+    @staticmethod
+    def _generate_ean13_barcode() -> str:
+        import random
+        base = "746" + "".join(str(random.randint(0, 9)) for _ in range(9))
+        total = sum(int(base[i]) * (1 if i % 2 == 0 else 3) for i in range(12))
+        check = (10 - (total % 10)) % 10
+        return f"{base}{check}"
+
+    def process_photo_purchase_batch(
+        self,
+        farmacia_id: int,
+        items: List[Dict[str, Any]],
+        proveedor_nombre: str = "",
+        numero_factura: str = "",
+        usuario: str = "Administrador",
+        can_update_prices: bool = True,
+    ) -> Dict[str, Any]:
+        if not items or not isinstance(items, list):
+            raise ValueError("Debe incluir al menos un medicamento o producto para subir al inventario.")
+
+        fid = int(farmacia_id)
+        prov = str(proveedor_nombre or "").strip() or "Droguería / Compra por Factura"
+        fac = str(numero_factura or "").strip()
+        user_label = str(usuario or "Administrador").strip()
+
+        actualizados: List[Dict[str, Any]] = []
+        creados: List[Dict[str, Any]] = []
+        total_unidades_agregadas = 0
+        inversion_total = 0.0
+        venta_proyectada_total = 0.0
+        ganancia_neta_total = 0.0
+
+        default_exp = (datetime.now() + timedelta(days=540)).strftime("%Y-%m-%d")
+
+        for raw in items:
+            if not isinstance(raw, dict):
+                continue
+            accion = str(raw.get("accion") or "").strip().upper()
+            prod_id = int(raw.get("producto_id") or 0)
+            cantidad_unidades = max(1, int(raw.get("cantidad_unidades") or 0))
+            costo_unit = max(0.0, float(raw.get("costo_unitario") or 0.0))
+            precio_nuevo = max(0.0, float(raw.get("precio_nuevo") or 0.0))
+            aplicar_precio = bool(raw.get("aplicar_precio", True)) and can_update_prices and precio_nuevo > 0
+            fecha_venc = str(raw.get("fecha_vencimiento") or "").strip()
+
+            if accion == "EXISTENTE" and prod_id > 0:
+                prev_prod = self.get_product_by_id(fid, prod_id)
+                if not prev_prod:
+                    raise ValueError(f"El producto seleccionado (#{prod_id}) no existe en esta farmacia.")
+                stock_ant = int(prev_prod.get("inventario", {}).get("stock_total_unidades", prev_prod.get("stock_total_unidades", 0)))
+                precio_ant = float(prev_prod.get("precio_base", 0.0))
+                precio_final = precio_nuevo if aplicar_precio else precio_ant
+
+                motivo_txt = f"Compra por foto de factura ({prov}" + (f" • Fac. {fac}" if fac else "") + ")"
+                updated = self.replenish_stock(
+                    farmacia_id=fid,
+                    producto_id=prod_id,
+                    modo="SUMAR",
+                    presentacion="UNIDAD",
+                    cantidad=cantidad_unidades,
+                    fecha_vencimiento=fecha_venc or None,
+                    nuevo_precio_base=(precio_nuevo if aplicar_precio else None),
+                    costo_compra=(costo_unit if costo_unit > 0 else None),
+                    motivo=motivo_txt,
+                    usuario=user_label,
+                    proveedor_nombre=prov,
+                    numero_factura=fac,
+                    costo_total_rd=round(costo_unit * cantidad_unidades, 2),
+                )
+                stock_new = int(updated.get("inventario", {}).get("stock_total_unidades", stock_ant + cantidad_unidades))
+                ganancia_unit = round(precio_final - costo_unit, 2) if costo_unit > 0 else 0.0
+                ganancia_lote = round(ganancia_unit * cantidad_unidades, 2)
+
+                actualizados.append({
+                    "id": prod_id,
+                    "nombre_comercial": updated.get("nombre_comercial", prev_prod.get("nombre_comercial", "")),
+                    "stock_anterior": stock_ant,
+                    "unidades_agregadas": cantidad_unidades,
+                    "stock_nuevo": stock_new,
+                    "costo_unitario": round(costo_unit, 2),
+                    "precio_anterior": round(precio_ant, 2),
+                    "precio_nuevo": round(precio_final, 2),
+                    "precio_actualizado": bool(aplicar_precio and abs(precio_final - precio_ant) >= 0.01),
+                    "ganancia_neta_unit": ganancia_unit,
+                    "ganancia_neta_total": ganancia_lote,
+                })
+                total_unidades_agregadas += cantidad_unidades
+                inversion_total += round(costo_unit * cantidad_unidades, 2)
+                venta_proyectada_total += round(precio_final * cantidad_unidades, 2)
+                ganancia_neta_total += ganancia_lote
+            else:
+                nombre = str(raw.get("nombre_comercial") or "").strip()
+                if not nombre:
+                    continue
+                is_merch = bool(raw.get("es_mercancia", False))
+                presentacion = str(raw.get("presentacion") or ("Unidad" if is_merch else "Tabletas")).strip()
+                principio = "N/A" if is_merch else (str(raw.get("principio_activo") or "").strip() or nombre)
+                u_blister = 1 if is_merch or presentacion != "Tabletas" else max(1, int(raw.get("unidades_por_blister") or 10))
+                u_caja = 1 if is_merch else max(1, int(raw.get("unidades_por_caja") or (100 if presentacion == "Tabletas" else 1)))
+                b_caja = max(1, u_caja // u_blister)
+                precio_final = precio_nuevo if precio_nuevo > 0 else round(costo_unit / 0.70, 2) if costo_unit > 0 else 10.0
+                barcode = str(raw.get("codigo_barras") or "").strip() or self._generate_ean13_barcode()
+                ubic = str(raw.get("ubicacion_anaquel") or "").strip() or "Mostrador"
+                exp_val = "2099-12-31" if is_merch else (fecha_venc or default_exp)
+
+                created = self.create_or_update_product({
+                    "farmacia_id": fid,
+                    "codigo_barras": barcode,
+                    "categoria": "Mercancías" if is_merch else "Medicamentos",
+                    "nombre_comercial": nombre,
+                    "principio_activo": principio,
+                    "concentracion": str(raw.get("concentracion") or "").strip(),
+                    "laboratorio": prov,
+                    "unidad_minima_nombre": presentacion,
+                    "ubicacion_anaquel": ubic,
+                    "sintomas_tags": f"{'mercancia' if is_merch else 'medicamento'},{nombre},{principio},{presentacion}",
+                    "lote": "",
+                    "fecha_vencimiento": exp_val,
+                    "unidades_por_blister": u_blister,
+                    "blisters_por_caja": b_caja,
+                    "unidades_por_caja": u_caja,
+                    "stock_total_unidades": cantidad_unidades,
+                    "stock_minimo_alerta": 10,
+                    "precio_base": round(precio_final, 2),
+                    "precio_costo": round(costo_unit, 2),
+                    "requiere_receta": False,
+                    "es_mercancia": is_merch,
+                })
+                ganancia_unit = round(precio_final - costo_unit, 2) if costo_unit > 0 else 0.0
+                ganancia_lote = round(ganancia_unit * cantidad_unidades, 2)
+                creados.append({
+                    "id": created.get("id"),
+                    "nombre_comercial": created.get("nombre_comercial", nombre),
+                    "codigo_barras": created.get("codigo_barras", barcode),
+                    "unidades_agregadas": cantidad_unidades,
+                    "costo_unitario": round(costo_unit, 2),
+                    "precio_nuevo": round(precio_final, 2),
+                    "ganancia_neta_unit": ganancia_unit,
+                    "ganancia_neta_total": ganancia_lote,
+                })
+                total_unidades_agregadas += cantidad_unidades
+                inversion_total += round(costo_unit * cantidad_unidades, 2)
+                venta_proyectada_total += round(precio_final * cantidad_unidades, 2)
+                ganancia_neta_total += ganancia_lote
+
+        if not actualizados and not creados:
+            raise ValueError("No se encontraron renglones válidos para subir al inventario.")
+
+        return {
+            "ok": True,
+            "proveedor": prov,
+            "numero_factura": fac,
+            "actualizados": actualizados,
+            "creados": creados,
+            "total_actualizados": len(actualizados),
+            "total_creados": len(creados),
+            "total_productos_procesados": len(actualizados) + len(creados),
+            "total_unidades_agregadas": total_unidades_agregadas,
+            "inversion_total": round(inversion_total, 2),
+            "venta_proyectada_total": round(venta_proyectada_total, 2),
+            "ganancia_neta_total": round(ganancia_neta_total, 2),
+        }
 
 
 
@@ -9817,12 +10300,24 @@ class DatabaseManager:
     # =========================================================================
     # 15. RASTREO EN TIEMPO REAL DE PEDIDOS / DELIVERY
     # =========================================================================
+    @staticmethod
+    def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+        import math
+        r = 6371.0
+        p1 = math.radians(lat1)
+        p2 = math.radians(lat2)
+        dp = math.radians(lat2 - lat1)
+        dl = math.radians(lng2 - lng1)
+        a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+        return r * 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
     def get_delivery_tracking_info(
         self, farmacia_id: int = 1, codigo_orden: Optional[str] = None
     ) -> Dict[str, Any]:
         """
-        Retorna la información de rastreo en tiempo real, coordenadas GPS del motorista,
-        ruta trazada, estado de despacho e información del vehículo para visualización en mapa.
+        Retorna la información de rastreo en tiempo real, coordenadas GPS reales del cliente,
+        farmacia y repartidor, ruta trazada, estado de despacho e información del vehículo.
+        Nunca devuelve clientes ni pedidos ficticios si no existen en la base de datos.
         """
         try:
             fid = int(farmacia_id) if farmacia_id not in (None, "", "null", "undefined") else 1
@@ -9831,6 +10326,7 @@ class DatabaseManager:
         except (ValueError, TypeError):
             fid = 1
         with self._get_connection(fid) as conn:
+            self._ensure_service_columns(conn)
             if codigo_orden:
                 row = conn.execute(
                     "SELECT * FROM pedidos_delivery_tracking WHERE codigo_orden = ? AND farmacia_id = ?",
@@ -9846,68 +10342,102 @@ class DatabaseManager:
                 return {"ok": False, "error": "No hay pedidos de delivery activos en esta farmacia."}
 
             rec = dict(row)
-            farm_row = conn.execute("SELECT nombre FROM farmacias WHERE id = ? LIMIT 1", (fid,)).fetchone()
+            farm_row = conn.execute(
+                "SELECT nombre, direccion, ciudad_sector, lat_farmacia, lng_farmacia FROM farmacias WHERE id = ? LIMIT 1",
+                (fid,),
+            ).fetchone()
             farm_name = farm_row["nombre"] if farm_row else "Farmacia"
+            farm_dir = ""
+            farm_lat_cfg = 0.0
+            farm_lng_cfg = 0.0
+            if farm_row:
+                parts = [str(farm_row["direccion"] or "").strip(), str(farm_row["ciudad_sector"] or "").strip()]
+                farm_dir = " — ".join([p for p in parts if p])
+                farm_lat_cfg = float(farm_row["lat_farmacia"] or 0.0)
+                farm_lng_cfg = float(farm_row["lng_farmacia"] or 0.0)
 
-        lat_o = float(rec.get("lat_origen") or 18.4746)
-        lng_o = float(rec.get("lng_origen") or -69.9328)
-        lat_r = float(rec.get("lat_repartidor") or lat_o)
-        lng_r = float(rec.get("lng_repartidor") or lng_o)
-        lat_d = float(rec.get("latitud_entrega") or rec.get("lat_destino") or 18.4835)
-        lng_d = float(rec.get("longitud_entrega") or rec.get("lng_destino") or -69.9405)
+        lat_o = farm_lat_cfg if abs(farm_lat_cfg) > 0.01 else float(rec.get("lat_origen") or 18.4746)
+        lng_o = farm_lng_cfg if abs(farm_lng_cfg) > 0.01 else float(rec.get("lng_origen") or -69.9328)
+        lat_d = float(rec.get("latitud_entrega") or rec.get("lat_destino") or lat_o)
+        lng_d = float(rec.get("longitud_entrega") or rec.get("lng_destino") or lng_o)
+
+        estado = str(rec.get("estado_delivery") or "LISTO_PARA_ENTREGA").strip().upper()
+        if estado in ("PREPARANDO", "LISTO_PARA_ENTREGA"):
+            lat_r = lat_o
+            lng_r = lng_o
+        elif estado == "ENTREGADO":
+            lat_r = lat_d
+            lng_r = lng_d
+        else:
+            lat_r = float(rec.get("lat_repartidor") or lat_o)
+            lng_r = float(rec.get("lng_repartidor") or lng_o)
+
+        dist_km = round(self._haversine_km(lat_r, lng_r, lat_d, lng_d), 2)
+        eta_min = 0 if estado == "ENTREGADO" else int(rec.get("eta_minutos") or max(2, round((dist_km / 22.0) * 60)))
+
+        dir_cliente = str(rec.get("direccion_texto") or rec.get("cliente_direccion") or "").strip()
+        rep_nombre = str(rec.get("repartidor_nombre") or "").strip() or "Por asignar"
+        tiene_rep = rep_nombre.lower() not in ("", "por asignar", "sin asignar")
 
         ruta_puntos = [
-            {"lat": lat_o, "lng": lng_o, "nombre": f"{farm_name} (Origen)"},
-            {"lat": lat_r, "lng": lng_r, "nombre": f"Repartidor: {rec.get('repartidor_nombre') or 'En ruta'}"},
-            {"lat": lat_d, "lng": lng_d, "nombre": f"Destino: {rec.get('direccion_texto') or rec.get('cliente_direccion') or 'Cliente'}"},
+            {"lat": lat_o, "lng": lng_o, "nombre": f"{farm_name} (Farmacia)"},
+            {"lat": lat_r, "lng": lng_r, "nombre": f"Repartidor: {rep_nombre}"},
+            {"lat": lat_d, "lng": lng_d, "nombre": f"Cliente: {dir_cliente or rec.get('cliente_nombre') or 'Destino'}"},
         ]
 
-        estado = rec["estado_delivery"]
-        progreso = float(rec["progreso_pct"])
+        progreso = float(rec.get("progreso_pct") or 0.0)
+        hora_creado = str(rec.get("fecha_despacho") or "")[11:16] or "--:--"
+        hora_upd = str(rec.get("fecha_actualizacion") or "")[11:16] or hora_creado
 
-        # Pasos del Stepper
         stepper = [
-            {"paso": 1, "titulo": "Pedido Confirmado", "completado": True, "activo": False, "hora": "18:45"},
-            {"paso": 2, "titulo": "En Preparación / Empaque", "completado": True, "activo": False, "hora": "18:50"},
-            {"paso": 3, "titulo": "En Camino con Repartidor", "completado": estado == "ENTREGADO", "activo": estado == "EN_CAMINO", "hora": "19:05"},
-            {"paso": 4, "titulo": "Entregado en Domicilio", "completado": estado == "ENTREGADO", "activo": estado == "ENTREGADO", "hora": "19:18" if estado == "ENTREGADO" else "Pendiente"}
+            {"paso": 1, "titulo": "Pedido Recibido", "completado": True, "activo": False, "hora": hora_creado},
+            {"paso": 2, "titulo": "Listo en Farmacia", "completado": estado in ("EN_CAMINO", "ENTREGADO"), "activo": estado in ("PREPARANDO", "LISTO_PARA_ENTREGA"), "hora": hora_creado},
+            {"paso": 3, "titulo": "Repartidor en Camino", "completado": estado == "ENTREGADO", "activo": estado == "EN_CAMINO", "hora": hora_upd if estado in ("EN_CAMINO", "ENTREGADO") else "Pendiente"},
+            {"paso": 4, "titulo": "Entregado al Cliente", "completado": estado == "ENTREGADO", "activo": estado == "ENTREGADO", "hora": hora_upd if estado == "ENTREGADO" else "Pendiente"},
         ]
 
         return {
             "ok": True,
             "codigo_orden": rec["codigo_orden"],
-            "cliente_nombre": rec["cliente_nombre"],
-            "cliente_telefono": rec["cliente_telefono"],
-            "cliente_direccion": rec["cliente_direccion"],
+            "cliente_nombre": rec.get("cliente_nombre") or "Cliente",
+            "cliente_telefono": rec.get("telefono_contacto") or rec.get("cliente_telefono") or "",
+            "cliente_direccion": dir_cliente,
+            "medicamentos_detalle": rec.get("medicamentos_detalle") or "",
+            "total_rd": float(rec.get("total_rd") or 0.0),
             "estado_delivery": estado,
+            "eta_minutos": eta_min,
+            "distancia_km": dist_km,
+            "tiene_repartidor_asignado": tiene_rep,
             "repartidor": {
-                "nombre": rec["repartidor_nombre"],
-                "telefono": rec["repartidor_telefono"],
-                "vehiculo": rec["repartidor_vehiculo"],
-                "empresa": "Delivery Express Farmacia Davalsi"
+                "nombre": rep_nombre,
+                "telefono": rec.get("repartidor_telefono") or "",
+                "vehiculo": rec.get("repartidor_vehiculo") or "Delivery Farmacia",
+                "empresa": f"Delivery {farm_name}",
             },
             "puntos": {
                 "origen": {
-                    "nombre": "Farmacia Davalsi — Sucursal Principal",
-                    "lat": float(rec["lat_origen"]),
-                    "lng": float(rec["lng_origen"])
+                    "nombre": farm_name,
+                    "direccion": farm_dir,
+                    "lat": lat_o,
+                    "lng": lng_o,
                 },
                 "destino": {
-                    "nombre": rec["cliente_direccion"],
-                    "lat": float(rec["lat_destino"]),
-                    "lng": float(rec["lng_destino"])
+                    "nombre": dir_cliente or rec.get("cliente_nombre") or "Destino del Cliente",
+                    "lat": lat_d,
+                    "lng": lng_d,
                 },
                 "repartidor_actual": {
-                    "lat": float(rec["lat_repartidor"]),
-                    "lng": float(rec["lng_repartidor"]),
+                    "lat": lat_r,
+                    "lng": lng_r,
                     "progreso_pct": progreso,
-                    "eta_minutos": int(rec["eta_minutos"])
-                }
+                    "eta_minutos": eta_min,
+                    "distancia_km": dist_km,
+                },
             },
             "ruta_coordenadas": ruta_puntos,
             "stepper": stepper,
-            "fecha_despacho": rec["fecha_despacho"],
-            "fecha_actualizacion": rec["fecha_actualizacion"]
+            "fecha_despacho": rec.get("fecha_despacho"),
+            "fecha_actualizacion": rec.get("fecha_actualizacion"),
         }
 
     def update_delivery_tracking_status(
@@ -9922,24 +10452,37 @@ class DatabaseManager:
         st = str(nuevo_estado).strip().upper()
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        # Ajuste de coordenadas según estado
-        if st == "ENTREGADO":
-            lat_r = 18.4835
-            lng_r = -69.9405
-            prog = 100.0
-            eta = 0
-        elif st == "PREPARANDO":
-            lat_r = 18.4746
-            lng_r = -69.9328
-            prog = 10.0
-            eta = 20
-        else: # EN_CAMINO
-            prog = float(progreso_pct) if progreso_pct is not None else 65.0
-            lat_r = 18.4791
-            lng_r = -69.9368
-            eta = max(1, int(15 * (1.0 - (prog / 100.0))))
-
         with self._get_connection(fid) as conn:
+            row = conn.execute(
+                "SELECT * FROM pedidos_delivery_tracking WHERE codigo_orden = ? AND farmacia_id = ?",
+                (str(codigo_orden).strip(), fid),
+            ).fetchone()
+            if not row:
+                return {"ok": False, "error": "Pedido de delivery no encontrado."}
+
+            rec = dict(row)
+            lat_o = float(rec.get("lat_origen") or 18.4746)
+            lng_o = float(rec.get("lng_origen") or -69.9328)
+            lat_d = float(rec.get("latitud_entrega") or rec.get("lat_destino") or lat_o)
+            lng_d = float(rec.get("longitud_entrega") or rec.get("lng_destino") or lng_o)
+            lat_curr = float(rec.get("lat_repartidor") or lat_o)
+            lng_curr = float(rec.get("lng_repartidor") or lng_o)
+
+            if st == "ENTREGADO":
+                lat_r, lng_r = lat_d, lng_d
+                prog = 100.0
+                eta = 0
+            elif st in ("PREPARANDO", "LISTO_PARA_ENTREGA"):
+                lat_r, lng_r = lat_o, lng_o
+                prog = 0.0
+                dist_km = self._haversine_km(lat_o, lng_o, lat_d, lng_d)
+                eta = max(2, round((dist_km / 22.0) * 60))
+            else:  # EN_CAMINO — conservar la posición GPS real del repartidor
+                lat_r, lng_r = lat_curr, lng_curr
+                dist_km = self._haversine_km(lat_r, lng_r, lat_d, lng_d)
+                prog = float(progreso_pct) if progreso_pct is not None else float(rec.get("progreso_pct") or 10.0)
+                eta = max(1, round((dist_km / 22.0) * 60))
+
             conn.execute("""
                 UPDATE pedidos_delivery_tracking
                 SET estado_delivery = ?,
@@ -9949,7 +10492,7 @@ class DatabaseManager:
                     lng_repartidor = ?,
                     fecha_actualizacion = ?
                 WHERE codigo_orden = ? AND farmacia_id = ?
-            """, (st, prog, eta, lat_r, lng_r, now_str, codigo_orden, fid))
+            """, (st, prog, eta, lat_r, lng_r, now_str, str(codigo_orden).strip(), fid))
 
         return self.get_delivery_tracking_info(farmacia_id=fid, codigo_orden=codigo_orden)
 
@@ -10759,15 +11302,21 @@ class DatabaseManager:
             # Si no hay pedidos reales de delivery, devolver lista vacía (sin datos demo ficticios)
 
             results = []
+            farm_row = conn.execute("SELECT nombre, lat_farmacia, lng_farmacia FROM farmacias WHERE id = ? LIMIT 1", (fid,)).fetchone()
+            farm_name = farm_row["nombre"] if farm_row else "Farmacia"
+            farm_lat = float(farm_row["lat_farmacia"] or 0.0) if farm_row else 0.0
+            farm_lng = float(farm_row["lng_farmacia"] or 0.0) if farm_row else 0.0
             for r in rows:
                 d = dict(r)
-                # Formatear coordenadas de entrega
-                lat = d.get("latitud_entrega") or d.get("lat_destino") or 18.4835
-                lng = d.get("longitud_entrega") or d.get("lng_destino") or -69.9405
+                lat = d.get("latitud_entrega") or d.get("lat_destino") or (farm_lat if abs(farm_lat) > 0.01 else 18.4835)
+                lng = d.get("longitud_entrega") or d.get("lng_destino") or (farm_lng if abs(farm_lng) > 0.01 else -69.9405)
                 d["latitud_entrega"] = float(lat)
                 d["longitud_entrega"] = float(lng)
-                d["direccion_texto"] = d.get("direccion_texto") or d.get("cliente_direccion") or "Dirección en Santo Domingo"
-                d["telefono_contacto"] = d.get("telefono_contacto") or d.get("cliente_telefono") or "8095551234"
+                d["lat_origen"] = float(farm_lat if abs(farm_lat) > 0.01 else (d.get("lat_origen") or 18.4746))
+                d["lng_origen"] = float(farm_lng if abs(farm_lng) > 0.01 else (d.get("lng_origen") or -69.9328))
+                d["farmacia_nombre"] = farm_name
+                d["direccion_texto"] = str(d.get("direccion_texto") or d.get("cliente_direccion") or "").strip()
+                d["telefono_contacto"] = str(d.get("telefono_contacto") or d.get("cliente_telefono") or "").strip()
                 results.append(d)
             return results
 
@@ -10778,33 +11327,286 @@ class DatabaseManager:
         repartidor_nombre: str,
         repartidor_telefono: str = "",
         repartidor_vehiculo: str = "",
+        iniciar_envio: bool = False,
     ) -> Dict[str, Any]:
-        """Asigna un repartidor registrado en la farmacia a un pedido de delivery."""
+        """Asigna un repartidor registrado en la farmacia a un pedido y opcionalmente inicia el envío EN_CAMINO."""
         fid = int(farmacia_id or 1)
+        code = str(codigo_orden or "").strip()
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         rep_nom = str(repartidor_nombre or "").strip() or "Por asignar"
+        rep_tel = str(repartidor_telefono or "").strip()
+        rep_veh = str(repartidor_vehiculo or "").strip() or "Delivery Farmacia"
+
         with self._get_connection(fid) as conn:
+            self._ensure_service_columns(conn)
+            # Buscar datos reales (teléfono, vehículo y GPS del celular) del repartidor registrado
+            rep_match = conn.execute(
+                """
+                SELECT username, nombre_completo, telefono, vehiculo, lat_actual, lng_actual
+                FROM personal_farmacia
+                WHERE farmacia_id = ? AND UPPER(rol) IN ('REPARTIDOR', 'DELIVERY') AND activa = 1
+                """,
+                (fid,),
+            ).fetchall()
+            rep_low = rep_nom.lower()
+            for rm in rep_match:
+                u_l = str(rm["username"] or "").lower()
+                n_l = str(rm["nombre_completo"] or "").lower()
+                if (u_l and u_l in rep_low) or (n_l and n_l in rep_low):
+                    if not rep_tel and rm["telefono"]:
+                        rep_tel = str(rm["telefono"]).strip()
+                    if (not rep_veh or rep_veh == "Delivery Farmacia") and rm["vehiculo"]:
+                        rep_veh = str(rm["vehiculo"]).strip()
+                    break
+
             row = conn.execute(
-                "SELECT id FROM pedidos_delivery_tracking WHERE codigo_orden = ? AND farmacia_id = ?",
-                (str(codigo_orden).strip(), fid),
+                "SELECT * FROM pedidos_delivery_tracking WHERE codigo_orden = ? AND farmacia_id = ?",
+                (code, fid),
             ).fetchone()
+
             if not row:
-                return {"ok": False, "error": "Pedido de delivery no encontrado."}
+                # Si la solicitud existe en transacciones pero aún no tenía registro de tracking, crearlo con coordenadas reales
+                tx_row = conn.execute(
+                    "SELECT * FROM transacciones WHERE codigo_orden = ? AND farmacia_id = ? LIMIT 1",
+                    (code, fid),
+                ).fetchone()
+                if not tx_row:
+                    return {"ok": False, "error": "Pedido de delivery no encontrado."}
+                farm_row = conn.execute(
+                    "SELECT lat_farmacia, lng_farmacia FROM farmacias WHERE id = ? LIMIT 1",
+                    (fid,),
+                ).fetchone()
+                orig_lat = float(farm_row["lat_farmacia"] or 0.0) if farm_row else 0.0
+                orig_lng = float(farm_row["lng_farmacia"] or 0.0) if farm_row else 0.0
+                if abs(orig_lat) <= 0.01:
+                    orig_lat, orig_lng = 18.4746, -69.9328
+                c_dir = str(tx_row["cliente_direccion"] or "").strip()
+                c_tel = str(tx_row["cliente_telefono"] or "").strip()
+                c_nom = str(tx_row["cliente_nombre"] or "Cliente").strip()
+                c_tot = float(tx_row["total"] or 0.0)
+                conn.execute(
+                    """
+                    INSERT INTO pedidos_delivery_tracking (
+                        farmacia_id, codigo_orden, cliente_nombre, cliente_telefono, cliente_direccion,
+                        direccion_texto, latitud_entrega, longitud_entrega, telefono_contacto,
+                        medicamentos_detalle, total_rd,
+                        repartidor_nombre, repartidor_telefono, repartidor_vehiculo, estado_delivery,
+                        lat_origen, lng_origen, lat_destino, lng_destino,
+                        lat_repartidor, lng_repartidor, progreso_pct, eta_minutos,
+                        fecha_despacho, fecha_actualizacion
+                    ) VALUES (
+                        ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?,
+                        'Medicamentos solicitados', ?,
+                        ?, ?, ?, ?,
+                        ?, ?, ?, ?,
+                        ?, ?, ?, 15,
+                        ?, ?
+                    )
+                    """,
+                    (
+                        fid, code, c_nom, c_tel, c_dir,
+                        c_dir, orig_lat, orig_lng, c_tel,
+                        c_tot,
+                        rep_nom, rep_tel, rep_veh,
+                        "EN_CAMINO" if iniciar_envio else "LISTO_PARA_ENTREGA",
+                        orig_lat, orig_lng, orig_lat, orig_lng,
+                        orig_lat, orig_lng, 10.0 if iniciar_envio else 0.0,
+                        now_str, now_str,
+                    ),
+                )
+            else:
+                new_state = "EN_CAMINO" if iniciar_envio else str(row["estado_delivery"] or "LISTO_PARA_ENTREGA")
+                new_prog = max(10.0, float(row["progreso_pct"] or 0.0)) if iniciar_envio else float(row["progreso_pct"] or 0.0)
+                conn.execute(
+                    """
+                    UPDATE pedidos_delivery_tracking
+                    SET repartidor_nombre = ?,
+                        repartidor_telefono = COALESCE(NULLIF(?, ''), repartidor_telefono),
+                        repartidor_vehiculo = COALESCE(NULLIF(?, ''), repartidor_vehiculo),
+                        estado_delivery = ?,
+                        progreso_pct = ?,
+                        fecha_actualizacion = ?
+                    WHERE codigo_orden = ? AND farmacia_id = ?
+                    """,
+                    (rep_nom, rep_tel, rep_veh, new_state, new_prog, now_str, code, fid),
+                )
+
+            if iniciar_envio:
+                try:
+                    conn.execute(
+                        """
+                        UPDATE transacciones
+                        SET estado_pedido = 'COMPLETADO'
+                        WHERE codigo_orden = ? AND farmacia_id = ?
+                          AND estado_pedido IN ('EN_PREPARACION', 'PENDIENTE_RECETA')
+                        """,
+                        (code, fid),
+                    )
+                except Exception:
+                    pass
+
+        tracking = self.get_delivery_tracking_info(farmacia_id=fid, codigo_orden=code)
+        return {
+            "ok": True,
+            "codigo_orden": code,
+            "repartidor_nombre": rep_nom,
+            "estado_delivery": tracking.get("estado_delivery", "EN_CAMINO" if iniciar_envio else "LISTO_PARA_ENTREGA"),
+            "tracking": tracking,
+        }
+
+    def register_courier_from_app(
+        self,
+        farmacia_id: int,
+        nombre_completo: str,
+        telefono: str,
+        vehiculo: str,
+        username: str,
+        clave_acceso: str,
+        lat: float = 0.0,
+        lng: float = 0.0,
+    ) -> Dict[str, Any]:
+        """Registra un repartidor (rol REPARTIDOR) desde la App móvil para rastreo por GPS del celular."""
+        fid = int(farmacia_id or 1)
+        nom = str(nombre_completo or "").strip()
+        tel = str(telefono or "").strip()
+        veh = str(vehiculo or "").strip() or "Motocicleta"
+        uname = str(username or "").strip().lower()
+        clave = str(clave_acceso or "").strip()
+
+        if not nom or not tel or not uname or len(clave) < 4:
+            raise ValueError("Completa nombre, teléfono, usuario y una clave de al menos 4 caracteres.")
+        if uname in ("admin", "administrador"):
+            raise ValueError("Ese nombre de usuario está reservado. Elige otro usuario de delivery.")
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        gps_ts = now_str if abs(float(lat or 0.0)) > 0.01 and abs(float(lng or 0.0)) > 0.01 else ""
+
+        with self._get_connection(fid) as conn:
+            self._ensure_service_columns(conn)
+            dup = conn.execute(
+                "SELECT id FROM personal_farmacia WHERE farmacia_id = ? AND LOWER(username) = ?",
+                (fid, uname),
+            ).fetchone()
+            if dup:
+                raise ValueError(f"El usuario '{uname}' ya está registrado en esta farmacia. Inicia sesión o elige otro usuario.")
+
             conn.execute(
                 """
-                UPDATE pedidos_delivery_tracking
-                SET repartidor_nombre = ?,
-                    repartidor_telefono = COALESCE(NULLIF(?, ''), repartidor_telefono),
-                    repartidor_vehiculo = COALESCE(NULLIF(?, ''), repartidor_vehiculo),
-                    fecha_actualizacion = ?
-                WHERE codigo_orden = ? AND farmacia_id = ?
+                INSERT INTO personal_farmacia (
+                    farmacia_id, username, nombre_completo, rol, clave_hash, pista_clave,
+                    fecha_creacion, activa, telefono, vehiculo, lat_actual, lng_actual, ultima_senal_gps
+                ) VALUES (?, ?, ?, 'REPARTIDOR', ?, '', ?, 1, ?, ?, ?, ?, ?)
                 """,
-                (rep_nom, str(repartidor_telefono or "").strip(), str(repartidor_vehiculo or "").strip(), now_str, str(codigo_orden).strip(), fid),
+                (fid, uname, nom, hash_password(clave), now_str, tel, veh, float(lat or 0.0), float(lng or 0.0), gps_ts),
             )
-        return {"ok": True, "codigo_orden": codigo_orden, "repartidor_nombre": rep_nom}
+
+        return {
+            "ok": True,
+            "farmacia_id": fid,
+            "username": uname,
+            "nombre_completo": nom,
+            "telefono": tel,
+            "vehiculo": veh,
+            "rol": "REPARTIDOR",
+        }
+
+    def list_registered_couriers(self, farmacia_id: int = 1) -> List[Dict[str, Any]]:
+        """Lista ÚNICAMENTE repartidores registrados con rol REPARTIDOR/DELIVERY (nunca Admin ni Vendedor)."""
+        fid = int(farmacia_id or 1)
+        now_dt = datetime.now()
+        with self._get_connection(fid) as conn:
+            self._ensure_service_columns(conn)
+            rows = conn.execute(
+                """
+                SELECT id, username, nombre_completo, rol, activa,
+                       telefono, vehiculo, lat_actual, lng_actual, ultima_senal_gps
+                FROM personal_farmacia
+                WHERE farmacia_id = ?
+                  AND UPPER(rol) IN ('REPARTIDOR', 'DELIVERY')
+                  AND activa = 1
+                ORDER BY id DESC
+                """,
+                (fid,),
+            ).fetchall()
+
+        result: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            lat = float(d.get("lat_actual") or 0.0)
+            lng = float(d.get("lng_actual") or 0.0)
+            ts_str = str(d.get("ultima_senal_gps") or "").strip()
+            gps_online = False
+            if ts_str and abs(lat) > 0.01 and abs(lng) > 0.01:
+                try:
+                    ts_dt = datetime.strptime(ts_str[:19], "%Y-%m-%d %H:%M:%S")
+                    gps_online = (now_dt - ts_dt).total_seconds() <= 600
+                except Exception:
+                    gps_online = False
+            d["lat_actual"] = lat
+            d["lng_actual"] = lng
+            d["gps_en_linea"] = gps_online
+            result.append(d)
+        return result
+
+    def update_courier_heartbeat_gps(
+        self, farmacia_id: int, username: str, lat: float, lng: float
+    ) -> Dict[str, Any]:
+        """Actualiza la señal GPS en vivo del celular del repartidor y sincroniza cualquier pedido EN_CAMINO asignado."""
+        fid = int(farmacia_id or 1)
+        uname = str(username or "").strip().lower()
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        updated_orders: List[str] = []
+
+        with self._get_connection(fid) as conn:
+            self._ensure_service_columns(conn)
+            staff = conn.execute(
+                "SELECT id, nombre_completo, username FROM personal_farmacia WHERE farmacia_id = ? AND LOWER(username) = ?",
+                (fid, uname),
+            ).fetchone()
+            if not staff:
+                return {"ok": False, "error": "Repartidor no registrado en esta farmacia."}
+
+            conn.execute(
+                """
+                UPDATE personal_farmacia
+                SET lat_actual = ?, lng_actual = ?, ultima_senal_gps = ?
+                WHERE id = ?
+                """,
+                (float(lat), float(lng), now_str, int(staff["id"])),
+            )
+            active_rows = conn.execute(
+                """
+                SELECT codigo_orden, repartidor_nombre FROM pedidos_delivery_tracking
+                WHERE farmacia_id = ? AND estado_delivery = 'EN_CAMINO'
+                """,
+                (fid,),
+            ).fetchall()
+
+        staff_name_low = str(staff["nombre_completo"] or "").strip().lower()
+        for ar in active_rows:
+            rep_txt = str(ar["repartidor_nombre"] or "").lower()
+            if (uname and uname in rep_txt) or (staff_name_low and staff_name_low in rep_txt):
+                self.update_courier_live_location(
+                    farmacia_id=fid,
+                    codigo_orden=ar["codigo_orden"],
+                    lat=float(lat),
+                    lng=float(lng),
+                    estado="EN_CAMINO",
+                )
+                updated_orders.append(ar["codigo_orden"])
+
+        return {
+            "ok": True,
+            "username": uname,
+            "lat": float(lat),
+            "lng": float(lng),
+            "updated_orders": updated_orders,
+            "ultima_senal_gps": now_str,
+        }
 
     def authenticate_courier(self, farmacia_id: int, username: str, clave_acceso: str) -> Dict[str, Any]:
-        """Autentica al repartidor registrado en personal_farmacia (o admin) para usar la App de rastreo en vivo."""
+        """Autentica al repartidor registrado en personal_farmacia (rol REPARTIDOR) para usar la App de rastreo en vivo."""
         fid = int(farmacia_id or 1)
         uname = str(username or "").strip().lower()
         clave = str(clave_acceso or "").strip()
@@ -10812,8 +11614,9 @@ class DatabaseManager:
             raise ValueError("Ingresa usuario y clave de acceso del repartidor.")
         hashed = hash_password(clave)
         with self._get_connection(fid) as conn:
+            self._ensure_service_columns(conn)
             staff = conn.execute(
-                "SELECT * FROM personal_farmacia WHERE farmacia_id = ? AND LOWER(username) = ?",
+                "SELECT * FROM personal_farmacia WHERE farmacia_id = ? AND LOWER(username) = ? AND activa = 1",
                 (fid, uname),
             ).fetchone()
             if staff and staff["clave_hash"] == hashed:
@@ -10822,19 +11625,11 @@ class DatabaseManager:
                     "farmacia_id": fid,
                     "username": staff["username"],
                     "nombre_completo": staff["nombre_completo"],
+                    "telefono": staff["telefono"] if "telefono" in staff.keys() else "",
+                    "vehiculo": staff["vehiculo"] if "vehiculo" in staff.keys() else "Delivery Farmacia",
                     "rol": staff["rol"],
                 }
-            # También permitir al administrador de la farmacia probar/supervisar como repartidor
-            farm = conn.execute("SELECT * FROM farmacias WHERE id = ? LIMIT 1", (fid,)).fetchone()
-            if farm and uname in ("admin", str(farm["usuario_admin"] or "").lower()) and farm["clave_hash"] == hashed:
-                return {
-                    "ok": True,
-                    "farmacia_id": fid,
-                    "username": farm["usuario_admin"],
-                    "nombre_completo": f"{farm['usuario_admin']} (Admin)",
-                    "rol": "ADMINISTRADOR",
-                }
-        raise ValueError("Usuario o clave incorrectos para esta farmacia.")
+        raise ValueError("Usuario o clave incorrectos. Si aún no tienes cuenta de Delivery, regístrate en la pestaña 'Registrarme como Delivery'.")
 
     def update_courier_live_location(self, farmacia_id: int, codigo_orden: str, lat: float, lng: float, estado: str = "EN_CAMINO", eta_minutos: int = None, repartidor_nombre: str = "") -> Dict[str, Any]:
         """Actualiza la posición GPS en vivo del repartidor y recalcula el progreso."""
@@ -10855,23 +11650,18 @@ class DatabaseManager:
             lat_orig = float(rec.get("lat_origen") or 18.4746)
             lng_orig = float(rec.get("lng_origen") or -69.9328)
 
-            # Cálculo de distancia restante vs total
-            import math
-            def dist_calc(y1, x1, y2, x2):
-                return math.sqrt((y2 - y1)**2 + (x2 - x1)**2)
+            total_dist_km = self._haversine_km(lat_orig, lng_orig, lat_dest, lng_dest)
+            curr_dist_km = self._haversine_km(float(lat), float(lng), lat_dest, lng_dest)
 
-            total_dist = dist_calc(lat_orig, lng_orig, lat_dest, lng_dest)
-            curr_dist = dist_calc(lat, lng, lat_dest, lng_dest)
-            
             prog = 10.0
-            if total_dist > 0.0001:
-                prog = max(5.0, min(95.0, (1.0 - (curr_dist / total_dist)) * 100.0))
+            if total_dist_km > 0.02:
+                prog = max(5.0, min(98.0, (1.0 - (curr_dist_km / total_dist_km)) * 100.0))
             if estado == "ENTREGADO":
                 prog = 100.0
 
             if eta_minutos is None:
-                # Estimar aprox 1 minuto por cada 0.002 grados (~200m)
-                eta_minutos = max(1, int(curr_dist / 0.002)) if estado != "ENTREGADO" else 0
+                # Velocidad urbana promedio de motorizado: ~22 km/h
+                eta_minutos = max(1, round((curr_dist_km / 22.0) * 60.0)) if estado != "ENTREGADO" else 0
 
             rep_clean = str(repartidor_nombre or "").strip()
             if rep_clean:
@@ -11774,12 +12564,23 @@ class DatabaseManager:
             raise ValueError("No se encontraron archivos de base de datos válidos para restaurar.")
 
         restored_files: List[str] = []
+        restored_tenant_names = set()
         for norm_name, raw_db, target in planned_targets:
             self._validate_and_restore_sqlite_bytes(raw_db, target)
             restored_files.append(norm_name)
+            if os.path.dirname(target) == self.tenants_dir:
+                restored_tenant_names.add(os.path.basename(target))
 
         # Compatibilidad hacia atrás: si el respaldo era v1 (sin farmasys_master.db), sincronizar farmacia al directorio maestro
         has_master = any(os.path.basename(t) == "farmasys_master.db" for _, _, t in planned_targets)
+        if has_master and os.path.isdir(self.tenants_dir):
+            # Eliminar archivos .db huérfanos en tenants/ que ya no pertenecen al respaldo restaurado
+            for existing_tf in os.listdir(self.tenants_dir):
+                if existing_tf.endswith(".db") and existing_tf not in restored_tenant_names:
+                    try:
+                        os.remove(os.path.join(self.tenants_dir, existing_tf))
+                    except Exception:
+                        pass
         if not has_master:
             for _, _, target in planned_targets:
                 if os.path.dirname(target) == self.tenants_dir and os.path.isfile(target):

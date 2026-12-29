@@ -146,9 +146,12 @@ async function initAppPharmacies() {
 
     const selWrap = document.getElementById('app-pharmacy-selector-wrap');
     const sel = document.getElementById('app-pharmacy-select');
-    const hasExplicitTarget = (!isNaN(paramFid) && paramFid > 0) || Boolean(paramCode);
+    const loginSelWrap = document.getElementById('app-login-pharmacy-wrap');
+    const loginSel = document.getElementById('app-login-pharmacy-select');
+
+    // Mostrar siempre el selector de farmacia con su sector cuando haya farmacias disponibles
     if (selWrap) {
-      if (list.length > 1 && !hasExplicitTarget) {
+      if (list.length >= 1) {
         selWrap.classList.remove('hidden');
         selWrap.classList.add('flex');
       } else {
@@ -156,20 +159,94 @@ async function initAppPharmacies() {
         selWrap.classList.remove('flex');
       }
     }
-    if (sel) {
-      if (list.length === 0) {
-        sel.innerHTML = '<option value="1" class="bg-slate-900 text-white">Sin farmacias registradas</option>';
+    if (loginSelWrap) {
+      if (list.length >= 1) {
+        loginSelWrap.classList.remove('hidden');
       } else {
-        sel.innerHTML = list.map((p) => {
-          const label = p.ciudad_sector ? `${p.nombre} (${p.ciudad_sector})` : p.nombre;
-          return `<option value="${p.id}" class="bg-slate-900 text-white">${label}</option>`;
-        }).join('');
-        sel.value = String(getActiveAppPharmacyId());
+        loginSelWrap.classList.add('hidden');
       }
     }
+
+    const populateSelect = (selectEl, darkOption) => {
+      if (!selectEl) return;
+      selectEl.innerHTML = '';
+      if (list.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '1';
+        if (darkOption) opt.className = 'bg-slate-900 text-white';
+        opt.textContent = 'Sin farmacias registradas';
+        selectEl.appendChild(opt);
+      } else {
+        list.forEach((p) => {
+          const opt = document.createElement('option');
+          opt.value = String(p.id);
+          if (darkOption) opt.className = 'bg-slate-900 text-white';
+          const sectorTxt = (p.ciudad_sector || '').trim();
+          opt.textContent = sectorTxt ? `${p.nombre} — 📍 ${sectorTxt}` : p.nombre;
+          selectEl.appendChild(opt);
+        });
+        selectEl.value = String(getActiveAppPharmacyId());
+      }
+    };
+
+    populateSelect(sel, true);
+    populateSelect(loginSel, false);
+    renderAppBranchesCardsBar();
   } catch (e) {
     console.warn('Error cargando farmacias en App:', e);
   }
+}
+
+function renderAppBranchesCardsBar() {
+  const bar = document.getElementById('app-branches-cards-bar');
+  const listEl = document.getElementById('app-branches-cards-list');
+  const countBadge = document.getElementById('app-branches-count-badge');
+  if (!bar || !listEl) return;
+
+  const list = state.pharmacies || [];
+  if (!list.length) {
+    bar.classList.add('hidden');
+    return;
+  }
+
+  bar.classList.remove('hidden');
+  if (countBadge) {
+    countBadge.textContent = list.length === 1 ? '1 sucursal disponible' : `${list.length} sucursales disponibles`;
+  }
+
+  const activeId = getActiveAppPharmacyId();
+  listEl.innerHTML = '';
+  list.forEach((p) => {
+    const isActive = Number(p.id) === Number(activeId);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.onclick = () => onAppPharmacyChange(p.id);
+    btn.className = isActive
+      ? 'shrink-0 text-left px-3.5 py-2 rounded-xl bg-teal-600 text-white border-2 border-teal-700 shadow-sm transition cursor-pointer min-w-[190px]'
+      : 'shrink-0 text-left px-3.5 py-2 rounded-xl bg-slate-50 hover:bg-teal-50 text-slate-800 border border-slate-200 hover:border-teal-400 transition cursor-pointer min-w-[190px]';
+
+    const top = document.createElement('div');
+    top.className = 'flex items-center justify-between gap-2';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'font-extrabold text-xs truncate';
+    nameEl.textContent = `🏥 ${p.nombre}`;
+    top.appendChild(nameEl);
+
+    if (isActive) {
+      const badge = document.createElement('span');
+      badge.className = 'px-1.5 py-0.2 rounded-full bg-white/20 text-white text-[9px] font-black shrink-0';
+      badge.textContent = '✓ Activa';
+      top.appendChild(badge);
+    }
+
+    const sectorEl = document.createElement('p');
+    sectorEl.className = isActive ? 'text-[11px] font-bold text-teal-100 mt-0.5 truncate' : 'text-[11px] font-bold text-teal-700 mt-0.5 truncate';
+    sectorEl.textContent = `📍 Sector: ${(p.ciudad_sector || p.direccion || 'Principal').trim()}`;
+
+    btn.appendChild(top);
+    btn.appendChild(sectorEl);
+    listEl.appendChild(btn);
+  });
 }
 
 async function onAppPharmacyChange(newVal) {
@@ -179,10 +256,19 @@ async function onAppPharmacyChange(newVal) {
   state.activePharmacyId = newFid;
   localStorage.setItem('farmasys_app_pharmacy_id', String(newFid));
 
+  const sel = document.getElementById('app-pharmacy-select');
+  if (sel) sel.value = String(newFid);
+  const loginSel = document.getElementById('app-login-pharmacy-select');
+  if (loginSel) loginSel.value = String(newFid);
+  renderAppBranchesCardsBar();
+
   loadAppCartFromStorage();
   renderCartDrawerItems();
   const ph = (state.pharmacies || []).find((p) => Number(p.id) === newFid);
-  if (ph) showToast(`Farmacia seleccionada: ${ph.nombre}`, 'success');
+  if (ph) {
+    const sec = ph.ciudad_sector ? ` (${ph.ciudad_sector})` : '';
+    showToast(`Farmacia seleccionada: ${ph.nombre}${sec}`, 'success');
+  }
 
   try {
     const url = new URL(window.location.href);
@@ -193,6 +279,8 @@ async function onAppPharmacyChange(newVal) {
   await fetchAndApplyLivePharmacyConfig();
   await refreshAllData();
   refreshActiveOrderBanner();
+  if (typeof loadBuyAgainStrip === 'function') loadBuyAgainStrip();
+  if (typeof loadFamiliaDavalsiPoints === 'function') loadFamiliaDavalsiPoints();
 }
 
 function formatRD(amount) {
@@ -1124,8 +1212,23 @@ async function submitAppOrder() {
       ? `[RETIRO EN SUCURSAL] ${clienteDireccion}`
       : `[ENVÍO A DOMICILIO] ${clienteDireccion}`;
 
-  const latitudEntrega = parseFloat(document.getElementById('app-client-lat')?.value || 18.4835);
-  const longitudEntrega = parseFloat(document.getElementById('app-client-lng')?.value || -69.9405);
+  let latitudEntrega = parseFloat(document.getElementById('app-client-lat')?.value || '');
+  let longitudEntrega = parseFloat(document.getElementById('app-client-lng')?.value || '');
+  if (effectiveDeliveryMode === 'DOMICILIO' && (!isFinite(latitudEntrega) || !isFinite(longitudEntrega))) {
+    // Geocodificar automáticamente la dirección escrita para que el pin del mapa coincida con la dirección real
+    const geo = typeof geocodeAddressInDR === 'function' ? await geocodeAddressInDR(clienteDireccion) : null;
+    if (geo) {
+      latitudEntrega = geo.lat;
+      longitudEntrega = geo.lng;
+      const latEl = document.getElementById('app-client-lat');
+      const lngEl = document.getElementById('app-client-lng');
+      if (latEl) latEl.value = geo.lat;
+      if (lngEl) lngEl.value = geo.lng;
+    } else {
+      latitudEntrega = 0;
+      longitudEntrega = 0;
+    }
+  }
 
   const payload = {
     farmacia_id: getActiveAppPharmacyId(),
@@ -2384,7 +2487,15 @@ function applyPatientAppServiceConfig(cfg) {
   const hdrName = document.getElementById('app-header-pharmacy-name');
   if (hdrName) hdrName.textContent = phName.toUpperCase();
   const infoAddr = document.getElementById('app-info-address');
-  if (infoAddr) infoAddr.textContent = cfg.direccion || cfg.ciudad_sector || 'Sucursal Principal';
+  if (infoAddr) {
+    const sec = (cfg.ciudad_sector || '').trim();
+    const dir = (cfg.direccion || '').trim();
+    if (sec && dir && dir.toLowerCase() !== sec.toLowerCase()) {
+      infoAddr.textContent = `${sec} • ${dir}`;
+    } else {
+      infoAddr.textContent = sec || dir || 'Sucursal Principal';
+    }
+  }
   const infoPhone = document.getElementById('app-info-phone');
   if (infoPhone) infoPhone.textContent = cfg.telefono || 'Consultar';
   const infoPhoneLink = document.getElementById('app-info-phone-link');
@@ -4317,8 +4428,91 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 // =========================================================================
-// CAPTURA DE UBICACION GPS PRECISA PARA DELIVERY
+// CAPTURA DE UBICACION GPS PRECISA Y COINCIDENCIA CON DIRECCIÓN PARA DELIVERY
 // =========================================================================
+window.invalidateClientGpsCoords = function() {
+  const latInp = document.getElementById('app-client-lat');
+  const lngInp = document.getElementById('app-client-lng');
+  const icon = document.getElementById('app-gps-status-icon');
+  if (latInp) latInp.value = '';
+  if (lngInp) lngInp.value = '';
+  if (icon) icon.classList.add('hidden');
+};
+
+async function geocodeAddressInDR(addressText) {
+  const clean = String(addressText || '').trim();
+  if (clean.length < 4) return null;
+  const phSector = (state.pharmacyConfig && state.pharmacyConfig.ciudad_sector) || '';
+  const query = [clean, phSector, 'República Dominicana'].filter(Boolean).join(', ');
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=do&q=${encodeURIComponent(query)}`);
+    const arr = await res.json();
+    if (Array.isArray(arr) && arr.length > 0) {
+      return {
+        lat: parseFloat(arr[0].lat),
+        lng: parseFloat(arr[0].lon),
+        display: arr[0].display_name || clean,
+      };
+    }
+    // Segundo intento sin sector por si el cliente está en otro sector cercano
+    const res2 = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=do&q=${encodeURIComponent(clean + ', República Dominicana')}`);
+    const arr2 = await res2.json();
+    if (Array.isArray(arr2) && arr2.length > 0) {
+      return {
+        lat: parseFloat(arr2[0].lat),
+        lng: parseFloat(arr2[0].lon),
+        display: arr2[0].display_name || clean,
+      };
+    }
+  } catch (e) {}
+  return null;
+}
+
+async function reverseGeocodeInDR(lat, lng) {
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=es`);
+    const data = await res.json();
+    if (data && data.address) {
+      const a = data.address;
+      const parts = [
+        a.road || a.pedestrian || '',
+        a.house_number ? `#${a.house_number}` : '',
+        a.neighbourhood || a.suburb || a.quarter || '',
+        a.city || a.town || a.municipality || a.state || '',
+      ].filter(Boolean);
+      if (parts.length) return parts.join(', ');
+    }
+    if (data && data.display_name) return data.display_name.split(',').slice(0, 3).join(', ');
+  } catch (e) {}
+  return '';
+}
+
+window.ubicarDireccionClienteEnMapa = async function() {
+  const addrInp = document.getElementById('app-client-address');
+  const latInp = document.getElementById('app-client-lat');
+  const lngInp = document.getElementById('app-client-lng');
+  const icon = document.getElementById('app-gps-status-icon');
+  const feedback = document.getElementById('app-gps-feedback');
+  const txt = (addrInp?.value || '').trim();
+  if (txt.length < 4) {
+    showToast('Escribe primero tu calle y sector para ubicarlo en el mapa.', 'error');
+    return;
+  }
+  const geo = await geocodeAddressInDR(txt);
+  if (geo) {
+    if (latInp) latInp.value = geo.lat.toFixed(6);
+    if (lngInp) lngInp.value = geo.lng.toFixed(6);
+    if (icon) icon.classList.remove('hidden');
+    if (feedback) {
+      feedback.classList.remove('hidden');
+      feedback.innerHTML = `<span>🎯</span> <span>Dirección ubicada en el mapa (${geo.lat.toFixed(4)}, ${geo.lng.toFixed(4)}) — coincide con tu domicilio.</span>`;
+    }
+    showToast('📍 Dirección ubicada en el mapa con éxito.', 'success');
+  } else {
+    showToast('No se halló esa calle exacta. Agrega el sector/ciudad o pulsa "Usar mi GPS".', 'error');
+  }
+};
+
 window.capturarUbicacionActualGPS = function() {
   const btn = document.getElementById('btn-app-get-geolocation');
   const latInp = document.getElementById('app-client-lat');
@@ -4327,69 +4521,74 @@ window.capturarUbicacionActualGPS = function() {
   const icon = document.getElementById('app-gps-status-icon');
   const feedback = document.getElementById('app-gps-feedback');
 
-  const aplicarCoordenadas = (lat, lng, esAproximado) => {
-    if (latInp) latInp.value = lat;
-    if (lngInp) lngInp.value = lng;
-    if (icon) icon.classList.remove('hidden');
-    if (feedback) {
-      feedback.classList.remove('hidden');
-      if (esAproximado) {
-        feedback.innerHTML = '<span>📍</span> <span>Ubicación base (Santo Domingo) asignada. Puedes detallar tu calle o casa abajo.</span>';
-      } else {
-        feedback.innerHTML = '<span>🎯</span> <span>Ubicación GPS capturada con éxito para navegación directa del motorizado.</span>';
-      }
-    }
-
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = esAproximado ? '<span>📍</span> <span>Ubicación Lista</span>' : '<span>✅</span> <span>GPS Capturado</span>';
-      btn.className = 'px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-extrabold text-[11px] border border-emerald-300 shadow-2xs transition flex items-center gap-1 cursor-pointer';
-    }
-
-    if (addrInp && (!addrInp.value.trim() || addrInp.value.includes('GPS:') || addrInp.value.includes('Ubicación'))) {
-      addrInp.value = esAproximado ? 'Santo Domingo, Distrito Nacional' : 'Mi Ubicación Actual (GPS: ' + Number(lat).toFixed(4) + ', ' + Number(lng).toFixed(4) + ')';
-    }
-
-    if (typeof showToast === 'function') {
-      showToast(esAproximado ? '📍 Ubicación base asignada para el delivery.' : '📍 Coordenadas GPS capturadas con éxito.', 'success');
-    }
-  };
+  if (!navigator.geolocation) {
+    showToast('Tu dispositivo no permite GPS automático. Escribe tu dirección y pulsa "Ubicar dirección".', 'error');
+    return;
+  }
 
   if (btn) {
     btn.disabled = true;
     btn.innerHTML = '<span>⏳</span> <span>Detectando GPS...</span>';
   }
 
-  if (!navigator.geolocation) {
-    aplicarCoordenadas(18.4835, -69.9405, true);
-    return;
-  }
-
-  let resuelto = false;
-  const timeoutId = setTimeout(() => {
-    if (!resuelto) {
-      resuelto = true;
-      aplicarCoordenadas(18.4835, -69.9405, true);
-    }
-  }, 4000);
-
   navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      if (resuelto) return;
-      resuelto = true;
-      clearTimeout(timeoutId);
-      aplicarCoordenadas(pos.coords.latitude, pos.coords.longitude, false);
+    async (pos) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      if (latInp) latInp.value = lat.toFixed(6);
+      if (lngInp) lngInp.value = lng.toFixed(6);
+      if (icon) icon.classList.remove('hidden');
+
+      const resolvedAddr = await reverseGeocodeInDR(lat, lng);
+      if (addrInp && resolvedAddr) {
+        addrInp.value = resolvedAddr;
+      } else if (addrInp && !addrInp.value.trim()) {
+        addrInp.value = `Ubicación GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+      }
+
+      if (feedback) {
+        feedback.classList.remove('hidden');
+        feedback.innerHTML = `<span>🎯</span> <span>GPS exacto capturado (${lat.toFixed(4)}, ${lng.toFixed(4)}) coincidiendo con tu dirección.</span>`;
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>✅</span> <span>GPS Capturado</span>';
+        btn.className = 'px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-extrabold text-[11px] border border-emerald-300 shadow-2xs transition flex items-center gap-1 cursor-pointer';
+      }
+      showToast('📍 Ubicación GPS y dirección sincronizadas para el delivery.', 'success');
     },
     (err) => {
-      if (resuelto) return;
-      resuelto = true;
-      clearTimeout(timeoutId);
-      console.warn('Geolocation fallback used:', err);
-      aplicarCoordenadas(18.4835, -69.9405, true);
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>📍</span> <span>Usar mi GPS</span>';
+      }
+      if (feedback) {
+        feedback.classList.remove('hidden');
+        feedback.innerHTML = '<span>ℹ️</span> <span>Permiso GPS no disponible. Escribe tu calle/sector y pulsa "Ubicar dirección".</span>';
+      }
+      showToast('No se pudo leer tu GPS. Escribe tu dirección y pulsa "Ubicar dirección".', 'info');
     },
-    { enableHighAccuracy: false, timeout: 3500, maximumAge: 60000 }
+    { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
   );
 };
+
+async function fetchAppOsrmRoute(points) {
+  try {
+    const cleanPts = (points || []).filter((p) => p && isFinite(p.lat) && isFinite(p.lng));
+    if (cleanPts.length < 2) return null;
+    const coordStr = cleanPts.map((p) => `${p.lng},${p.lat}`).join(';');
+    const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`);
+    const json = await res.json();
+    if (json && json.code === 'Ok' && json.routes && json.routes[0] && json.routes[0].geometry) {
+      return {
+        latlngs: json.routes[0].geometry.coordinates.map((c) => [c[1], c[0]]),
+        distanceKm: Math.round((json.routes[0].distance / 1000) * 100) / 100,
+        durationMin: Math.max(1, Math.round(json.routes[0].duration / 60)),
+      };
+    }
+  } catch (e) {}
+  return null;
+}
 
 // =========================================================================
 // RASTREO EN VIVO CON LEAFLET MAP PARA EL PACIENTE (MODAL & CANAL EN TIEMPO REAL)
@@ -4403,9 +4602,8 @@ window.openDeliveryTrackingModal = async function(codigoOrden) {
 
   await refrescarRastreoDelivery();
 
-  // Iniciar sondeo en tiempo real cada 3.5 segundos para escuchar movimientos del repartidor
   if (appTrackingInterval) clearInterval(appTrackingInterval);
-  appTrackingInterval = setInterval(refrescarRastreoDelivery, 3500);
+  appTrackingInterval = setInterval(refrescarRastreoDelivery, 4000);
 };
 
 window.closeDeliveryTrackingModal = function() {
@@ -4417,12 +4615,21 @@ window.closeDeliveryTrackingModal = function() {
 
 async function refrescarRastreoDelivery() {
   try {
-    const url = currentTrackingOrderCode
-      ? `/api/delivery/tracking?farmacia_id=${getActiveAppPharmacyId()}&codigo_orden=${encodeURIComponent(currentTrackingOrderCode)}`
-      : `/api/delivery/tracking?farmacia_id=${getActiveAppPharmacyId()}`;
+    if (!currentTrackingOrderCode) {
+      document.getElementById('tracking-empty-state')?.classList.remove('hidden');
+      document.getElementById('tracking-active-body')?.classList.add('hidden');
+      const orderTitle = document.getElementById('tracking-order-title');
+      const statusPill = document.getElementById('tracking-status-pill');
+      if (orderTitle) orderTitle.textContent = 'Sin pedidos activos';
+      if (statusPill) statusPill.textContent = 'ℹ️ SIN DELIVERY ACTIVO';
+      return;
+    }
+    const url = `/api/delivery/tracking?farmacia_id=${getActiveAppPharmacyId()}&codigo_orden=${encodeURIComponent(currentTrackingOrderCode)}`;
     const res = await fetch(url);
     const data = await res.json();
     if (!data.ok) {
+      document.getElementById('tracking-empty-state')?.classList.remove('hidden');
+      document.getElementById('tracking-active-body')?.classList.add('hidden');
       const orderTitle = document.getElementById('tracking-order-title');
       const statusPill = document.getElementById('tracking-status-pill');
       if (orderTitle) orderTitle.textContent = 'Sin pedidos activos';
@@ -4430,59 +4637,98 @@ async function refrescarRastreoDelivery() {
       return;
     }
 
-    // Actualizar Textos y Badges
+    document.getElementById('tracking-empty-state')?.classList.add('hidden');
+    document.getElementById('tracking-active-body')?.classList.remove('hidden');
+
     const orderTitle = document.getElementById('tracking-order-title');
     const statusPill = document.getElementById('tracking-status-pill');
     const etaPill = document.getElementById('tracking-eta-pill');
     const courierName = document.getElementById('tracking-courier-name');
-    const courierPhone = document.getElementById('tracking-courier-phone');
     const courierVeh = document.getElementById('tracking-courier-vehicle');
     const addrDestino = document.getElementById('tracking-address-destino');
+    const callBtn = document.getElementById('tracking-call-btn');
+    const waBtn = document.getElementById('tracking-wa-btn');
 
+    const st = data.estado_delivery || 'LISTO_PARA_ENTREGA';
     if (orderTitle) orderTitle.textContent = `#${data.codigo_orden}`;
-    if (statusPill) statusPill.textContent = data.estado_delivery === 'EN_CAMINO' ? '🛵 EN CAMINO' : (data.estado_delivery === 'ENTREGADO' ? '✅ ENTREGADO' : '📦 PREPARANDO');
-    if (etaPill) etaPill.textContent = data.estado_delivery === 'ENTREGADO' ? '✅ Entregado' : `⏱️ ETA: ~${data.eta_minutos || 12} minutos`;
+    if (statusPill) statusPill.textContent = st === 'EN_CAMINO' ? '🛵 EN CAMINO' : (st === 'ENTREGADO' ? '✅ ENTREGADO' : '📦 EN FARMACIA');
+    if (etaPill) etaPill.textContent = st === 'ENTREGADO' ? '✅ Entregado' : `⏱️ ETA: ~${data.eta_minutos || 10} min`;
     if (courierName && data.repartidor) courierName.textContent = data.repartidor.nombre || 'Por asignar';
-    if (courierPhone && data.repartidor) {
-      const tel = data.repartidor.telefono || '';
-      courierPhone.textContent = tel ? `Tel: ${tel}` : 'Tel: Consultar sucursal';
-      courierPhone.href = tel ? `tel:${tel.replace(/\D/g, '')}` : '#';
-    }
     if (courierVeh && data.repartidor) courierVeh.textContent = data.repartidor.vehiculo || 'Delivery Farmacia';
-    if (addrDestino) addrDestino.textContent = data.cliente_direccion || 'Tu Domicilio';
+    if (addrDestino) addrDestino.textContent = `📍 Destino: ${data.cliente_direccion || 'Tu Domicilio'}`;
 
-    // Renderizar o actualizar Mapa Leaflet
-    renderizarMapaCliente(data);
+    const repTelRaw = (data.repartidor && data.repartidor.telefono) || (state.pharmacyConfig && state.pharmacyConfig.telefono) || '';
+    const repDigits = String(repTelRaw).replace(/\D/g, '');
+    if (callBtn) {
+      if (repDigits) {
+        callBtn.href = `tel:${repDigits}`;
+        callBtn.classList.remove('hidden');
+      } else {
+        callBtn.classList.add('hidden');
+      }
+    }
+    if (waBtn) {
+      if (repDigits) {
+        const waNum = repDigits.startsWith('1') ? repDigits : `1${repDigits}`;
+        waBtn.href = `https://wa.me/${waNum}?text=${encodeURIComponent(`Hola, consulto sobre mi pedido #${data.codigo_orden}.`)}`;
+        waBtn.classList.remove('hidden');
+      } else {
+        waBtn.classList.add('hidden');
+      }
+    }
 
+    const stepperEl = document.getElementById('tracking-stepper-container');
+    if (stepperEl && Array.isArray(data.stepper)) {
+      stepperEl.innerHTML = data.stepper.map((s) => `
+        <div class="text-center flex-1">
+          <div class="w-6 h-6 mx-auto rounded-full flex items-center justify-center text-[10px] font-black mb-1 ${s.completado ? 'bg-emerald-600 text-white' : (s.activo ? 'bg-amber-400 text-slate-950 animate-pulse' : 'bg-slate-200 text-slate-500')}">
+            ${s.completado ? '✓' : (s.activo ? '🛵' : s.paso)}
+          </div>
+          <div class="text-[9px] leading-tight">${s.titulo}</div>
+        </div>
+      `).join('');
+    }
+
+    await renderizarMapaCliente(data);
   } catch (err) {
     console.warn('Error al refrescar rastreo:', err);
   }
 }
 
-function renderizarMapaCliente(data) {
+async function renderizarMapaCliente(data) {
   const mapContainer = document.getElementById('delivery-leaflet-map');
-  if (!mapContainer || typeof L === 'undefined') return;
+  if (!mapContainer || typeof L === 'undefined' || !data || !data.puntos) return;
 
-  const ptOrigen = (data.puntos && data.puntos.origen) || { lat: 18.4746, lng: -69.9328 };
-  const ptDestino = (data.puntos && data.puntos.destino) || { lat: 18.4835, lng: -69.9405 };
-  const ptMotorizado = (data.puntos && data.puntos.repartidor_actual) || { lat: 18.4791, lng: -69.9368 };
+  const ptOrigen = data.puntos.origen;
+  const ptDestino = data.puntos.destino;
+  const ptMotorizado = data.puntos.repartidor_actual || ptOrigen;
 
   if (!appTrackingMap) {
-    appTrackingMap = L.map('delivery-leaflet-map').setView([ptMotorizado.lat, ptMotorizado.lng], 15);
+    appTrackingMap = L.map('delivery-leaflet-map').setView([ptDestino.lat, ptDestino.lng], 15);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '© OpenStreetMap Farmacia Davalsi'
+      attribution: '© OpenStreetMap'
     }).addTo(appTrackingMap);
   }
 
-  // Limpiar marcadores previos
   appTrackingMap.eachLayer((layer) => {
     if (layer instanceof L.Marker || layer instanceof L.Polyline) {
       appTrackingMap.removeLayer(layer);
     }
   });
 
-  // Punto A: Farmacia Davalsi (Origen)
+  // 1. Tu Ubicación (Cliente / Destino exacto)
+  const iconDestino = L.divIcon({
+    className: 'custom-pin-destino',
+    html: '<div style="background:#e11d48; color:white; border-radius:50%; width:34px; height:34px; display:flex; align-items:center; justify-content:center; font-size:16px; border:2px solid white; box-shadow:0 3px 8px rgba(225,29,72,0.5);">📍</div>',
+    iconSize: [34, 34],
+    iconAnchor: [17, 17]
+  });
+  L.marker([ptDestino.lat, ptDestino.lng], { icon: iconDestino })
+    .addTo(appTrackingMap)
+    .bindPopup(`<strong>📍 Tu Ubicación</strong><br>${data.cliente_direccion || 'Destino'}`);
+
+  // 2. Farmacia (Origen real)
   const iconFarmacia = L.divIcon({
     className: 'custom-pin-farmacia',
     html: '<div style="background:#0f766e; color:white; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; font-size:16px; border:2px solid white; box-shadow:0 3px 8px rgba(0,0,0,0.4);">🏥</div>',
@@ -4491,40 +4737,41 @@ function renderizarMapaCliente(data) {
   });
   L.marker([ptOrigen.lat, ptOrigen.lng], { icon: iconFarmacia })
     .addTo(appTrackingMap)
-    .bindPopup('<strong>Punto A: Farmacia Davalsi</strong><br>Salida del Despacho');
+    .bindPopup(`<strong>🏥 ${ptOrigen.nombre || 'Farmacia'}</strong><br>${ptOrigen.direccion || 'Salida del pedido'}`);
 
-  // Punto B: Domicilio del Paciente (Destino exacto capturado por GPS)
-  const iconDestino = L.divIcon({
-    className: 'custom-pin-destino',
-    html: '<div style="background:#e11d48; color:white; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; font-size:16px; border:2px solid white; box-shadow:0 3px 8px rgba(0,0,0,0.4);">📍</div>',
-    iconSize: [32, 32],
-    iconAnchor: [16, 16]
-  });
-  L.marker([ptDestino.lat, ptDestino.lng], { icon: iconDestino })
-    .addTo(appTrackingMap)
-    .bindPopup('<strong>Punto B: Tu Ubicación</strong><br>' + (data.cliente_direccion || 'Destino'));
-
-  // Marcador Dinámico: Moto del Mensajero en Movimiento
+  // 3. Repartidor en Farmacia o en Ruta Real
   const iconMoto = L.divIcon({
     className: 'custom-pin-moto',
-    html: '<div style="background:#f59e0b; color:white; border-radius:50%; width:38px; height:38px; display:flex; align-items:center; justify-content:center; font-size:20px; border:3px solid white; box-shadow:0 4px 12px rgba(245,158,11,0.6); animation:pulseLive 1.5s infinite;">🛵</div>',
+    html: '<div style="background:#f59e0b; color:white; border-radius:50%; width:38px; height:38px; display:flex; align-items:center; justify-content:center; font-size:20px; border:3px solid white; box-shadow:0 4px 12px rgba(245,158,11,0.6);">🛵</div>',
     iconSize: [38, 38],
     iconAnchor: [19, 19]
   });
+  const repStatusTxt = data.estado_delivery === 'EN_CAMINO'
+    ? `En camino • ETA ~${data.eta_minutos || 8} min`
+    : (data.estado_delivery === 'ENTREGADO' ? 'Pedido entregado' : 'En farmacia preparando salida');
   L.marker([ptMotorizado.lat, ptMotorizado.lng], { icon: iconMoto })
     .addTo(appTrackingMap)
-    .bindPopup(`<strong>${(data.repartidor && data.repartidor.nombre) || 'Repartidor en Vivo'}</strong><br>ETA: ~${data.eta_minutos || 8} min`)
+    .bindPopup(`<strong>🛵 ${(data.repartidor && data.repartidor.nombre) || 'Delivery Farmacia'}</strong><br>${repStatusTxt}`)
     .openPopup();
 
-  // Trazar línea de ruta
-  const latlngs = [
-    [ptOrigen.lat, ptOrigen.lng],
-    [ptMotorizado.lat, ptMotorizado.lng],
-    [ptDestino.lat, ptDestino.lng]
-  ];
-  L.polyline(latlngs, { color: '#0d9488', weight: 4, dashArray: '6, 6' }).addTo(appTrackingMap);
-  appTrackingMap.fitBounds(L.latLngBounds(latlngs), { padding: [35, 35] });
-  setTimeout(() => appTrackingMap.invalidateSize(), 200);
+  // Trazar ruta vial real (OSRM)
+  const roadPts = data.estado_delivery === 'EN_CAMINO'
+    ? [ptOrigen, ptMotorizado, ptDestino]
+    : [ptOrigen, ptDestino];
+  const osrm = await fetchAppOsrmRoute(roadPts);
+  if (osrm && osrm.latlngs.length >= 2) {
+    const poly = L.polyline(osrm.latlngs, { color: '#0d9488', weight: 5, opacity: 0.9 }).addTo(appTrackingMap);
+    appTrackingMap.fitBounds(poly.getBounds(), { padding: [35, 35] });
+    const etaPill = document.getElementById('tracking-eta-pill');
+    if (etaPill && data.estado_delivery !== 'ENTREGADO') {
+      etaPill.textContent = `⏱️ ${osrm.distanceKm.toFixed(1)} km • ~${osrm.durationMin} min`;
+    }
+  } else {
+    const fallback = [[ptOrigen.lat, ptOrigen.lng], [ptMotorizado.lat, ptMotorizado.lng], [ptDestino.lat, ptDestino.lng]];
+    L.polyline(fallback, { color: '#0d9488', weight: 4, dashArray: '6, 6' }).addTo(appTrackingMap);
+    appTrackingMap.fitBounds(L.latLngBounds(fallback), { padding: [35, 35] });
+  }
+  setTimeout(() => appTrackingMap && appTrackingMap.invalidateSize(), 200);
 }
 
 
@@ -5096,20 +5343,167 @@ function closeCourierModeModal() {
   modal.classList.remove('flex');
 }
 
-function syncCourierModalView() {
+let courierPhoneHeartbeatWatchId = null;
+let courierOrdersAutoRefreshTimer = null;
+
+function switchCourierAuthTab(tab) {
   const loginForm = document.getElementById('courier-login-form');
+  const regForm = document.getElementById('courier-register-form');
+  const btnLogin = document.getElementById('courier-tab-login');
+  const btnReg = document.getElementById('courier-tab-register');
+  if (tab === 'register') {
+    loginForm?.classList.add('hidden');
+    regForm?.classList.remove('hidden');
+    if (btnReg) btnReg.className = 'flex-1 py-2 rounded-xl bg-teal-600 text-white font-extrabold cursor-pointer transition';
+    if (btnLogin) btnLogin.className = 'flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold cursor-pointer transition';
+  } else {
+    regForm?.classList.add('hidden');
+    loginForm?.classList.remove('hidden');
+    if (btnLogin) btnLogin.className = 'flex-1 py-2 rounded-xl bg-teal-600 text-white font-extrabold cursor-pointer transition';
+    if (btnReg) btnReg.className = 'flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold cursor-pointer transition';
+  }
+}
+window.switchCourierAuthTab = switchCourierAuthTab;
+
+async function sendCourierPhoneHeartbeat(lat, lng) {
+  if (!courierSession || !courierSession.username) return;
+  try {
+    await fetch('/api/delivery/repartidor-gps-heartbeat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: getActiveAppPharmacyId(),
+        username: courierSession.username,
+        latitud: lat,
+        longitud: lng,
+      }),
+    });
+  } catch (e) {}
+}
+
+function startCourierPhoneGpsHeartbeat() {
+  if (!courierSession || !courierSession.username) return;
+  const stEl = document.getElementById('courier-gps-live-status');
+  if (navigator.geolocation) {
+    if (courierPhoneHeartbeatWatchId !== null) {
+      try { navigator.geolocation.clearWatch(courierPhoneHeartbeatWatchId); } catch (e) {}
+    }
+    courierPhoneHeartbeatWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        courierLastCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        sendCourierPhoneHeartbeat(courierLastCoords.lat, courierLastCoords.lng);
+        if (stEl) {
+          stEl.textContent = `🟢 GPS de tu celular activo (${courierLastCoords.lat.toFixed(4)}, ${courierLastCoords.lng.toFixed(4)}) — Farmacia rastrea tu señal en vivo`;
+          stEl.className = 'text-[11px] font-extrabold text-emerald-700';
+        }
+      },
+      () => {
+        if (stEl) {
+          stEl.textContent = '⚠️ Permite el acceso al GPS de tu celular para transmitir tu ubicación en tiempo real.';
+          stEl.className = 'text-[11px] font-bold text-amber-700';
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+    );
+  }
+  if (courierOrdersAutoRefreshTimer) clearInterval(courierOrdersAutoRefreshTimer);
+  courierOrdersAutoRefreshTimer = setInterval(() => {
+    if (courierSession && courierSession.username) loadCourierOrders();
+  }, 10000);
+}
+
+function stopCourierPhoneGpsHeartbeat() {
+  if (courierPhoneHeartbeatWatchId !== null && navigator.geolocation) {
+    try { navigator.geolocation.clearWatch(courierPhoneHeartbeatWatchId); } catch (e) {}
+    courierPhoneHeartbeatWatchId = null;
+  }
+  if (courierOrdersAutoRefreshTimer) {
+    clearInterval(courierOrdersAutoRefreshTimer);
+    courierOrdersAutoRefreshTimer = null;
+  }
+}
+
+function syncCourierModalView() {
+  const authTabs = document.getElementById('courier-auth-tabs');
+  const loginForm = document.getElementById('courier-login-form');
+  const regForm = document.getElementById('courier-register-form');
   const activePanel = document.getElementById('courier-active-panel');
   const nameEl = document.getElementById('courier-session-name');
   if (courierSession && courierSession.username) {
-    if (loginForm) loginForm.classList.add('hidden');
-    if (activePanel) activePanel.classList.remove('hidden');
+    authTabs?.classList.add('hidden');
+    loginForm?.classList.add('hidden');
+    regForm?.classList.add('hidden');
+    activePanel?.classList.remove('hidden');
     if (nameEl) nameEl.textContent = `${courierSession.nombre_completo} (${courierSession.username})`;
+    startCourierPhoneGpsHeartbeat();
     loadCourierOrders();
   } else {
-    if (loginForm) loginForm.classList.remove('hidden');
-    if (activePanel) activePanel.classList.add('hidden');
+    authTabs?.classList.remove('hidden');
+    switchCourierAuthTab('login');
+    activePanel?.classList.add('hidden');
   }
 }
+
+async function handleCourierRegister(event) {
+  event.preventDefault();
+  const errEl = document.getElementById('courier-reg-error');
+  if (errEl) errEl.classList.add('hidden');
+
+  const nombre = document.getElementById('courier-reg-name')?.value?.trim() || '';
+  const telefono = document.getElementById('courier-reg-phone')?.value?.trim() || '';
+  const vehiculo = document.getElementById('courier-reg-vehicle')?.value?.trim() || 'Motocicleta';
+  const username = document.getElementById('courier-reg-username')?.value?.trim() || '';
+  const clave = document.getElementById('courier-reg-password')?.value?.trim() || '';
+
+  let initLat = 0;
+  let initLng = 0;
+  if (navigator.geolocation) {
+    try {
+      const pos = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 4000 });
+      });
+      initLat = pos.coords.latitude;
+      initLng = pos.coords.longitude;
+    } catch (e) {}
+  }
+
+  try {
+    const res = await fetch('/api/delivery/registrar-repartidor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: getActiveAppPharmacyId(),
+        nombre_completo: nombre,
+        telefono,
+        vehiculo,
+        username,
+        clave_acceso: clave,
+        latitud: initLat,
+        longitud: initLng,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      if (errEl) {
+        errEl.textContent = data.error || 'No se pudo completar el registro de delivery.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    courierSession = data;
+    try {
+      localStorage.setItem(`farmasys_courier_${getActiveAppPharmacyId()}`, JSON.stringify(courierSession));
+    } catch (e) {}
+    syncCourierModalView();
+    showToast(`🛵 ¡Registrado como Delivery! Ya apareces en el sistema de la farmacia con GPS activo.`, 'success');
+  } catch (e) {
+    if (errEl) {
+      errEl.textContent = 'Error de conexión con el servidor.';
+      errEl.classList.remove('hidden');
+    }
+  }
+}
+window.handleCourierRegister = handleCourierRegister;
 
 async function handleCourierLogin(event) {
   event.preventDefault();
@@ -5153,6 +5547,7 @@ async function handleCourierLogin(event) {
 
 function logoutCourierMode() {
   stopCourierGpsTransmission();
+  stopCourierPhoneGpsHeartbeat();
   courierSession = null;
   try { localStorage.removeItem(`farmasys_courier_${getActiveAppPharmacyId()}`); } catch (e) {}
   syncCourierModalView();

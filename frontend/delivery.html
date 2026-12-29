@@ -32,7 +32,7 @@
             <span>FARMACIA DAVALSI</span>
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/30">REPARTIDOR</span>
           </h1>
-          <p id="courier-name-display" class="text-[11px] text-slate-400">Pedro Ramírez • Motorizado #3</p>
+          <p id="courier-name-display" class="text-[11px] text-slate-400">Repartidor Asignado • Delivery</p>
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -58,7 +58,10 @@
         </div>
         <span id="live-order-code" class="font-mono text-xs font-bold text-amber-300">ORD-DAV-2026</span>
       </div>
-      <p class="text-xs text-slate-300">Tu GPS se está compartiendo con el cliente y el mapa central en tiempo real.</p>
+      <p id="live-gps-status-txt" class="text-xs text-slate-300">Tu GPS real se comparte con el cliente y la farmacia en tiempo real.</p>
+      <div class="rounded-2xl overflow-hidden border border-teal-500/40 bg-slate-950">
+        <div id="courier-live-map" style="height: 240px; width: 100%;"></div>
+      </div>
       <div class="flex items-center gap-2">
         <button type="button" onclick="finalizarEntregaActual()" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer">
           <span>✅</span> <span>Marcar como "Pedido Entregado con Éxito"</span>
@@ -178,12 +181,14 @@
       }
 
       container.innerHTML = activeOrders.map(p => {
-        const lat = p.latitud_entrega || p.lat_destino || 18.4835;
-        const lng = p.longitud_entrega || p.lng_destino || -69.9405;
+        const lat = p.latitud_entrega || p.lat_destino || p.lat_origen || 18.4835;
+        const lng = p.longitud_entrega || p.lng_destino || p.lng_origen || -69.9405;
+        const latOrig = p.lat_origen || 18.4746;
+        const lngOrig = p.lng_origen || -69.9328;
         const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
-        const wazeUrl = `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
         const phone = (p.telefono_contacto || p.cliente_telefono || '').replace(/\D/g, '');
-        const waLink = `https://wa.me/${phone.startsWith('1') ? phone : '1' + phone}?text=${encodeURIComponent(`Hola ${p.cliente_nombre}, te escribe el repartidor de Farmacia Davalsi. Voy en camino con tu pedido ${p.codigo_orden}.`)}`;
+        const farmNom = p.farmacia_nombre || 'la Farmacia';
+        const waLink = `https://wa.me/${phone.startsWith('1') ? phone : '1' + phone}?text=${encodeURIComponent(`Hola ${p.cliente_nombre}, te escribe el repartidor de ${farmNom}. Voy en camino con tu pedido ${p.codigo_orden}.`)}`;
         const isCurrentActive = currentLiveOrder && currentLiveOrder.codigo_orden === p.codigo_orden;
 
         return `
@@ -251,7 +256,7 @@
                   </button>
                 `
                   : `
-                  <button type="button" onclick="iniciarEntregaEnVivo('${p.codigo_orden}', ${lat}, ${lng})" class="p-2.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-slate-950 text-center font-black text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer">
+                  <button type="button" onclick="iniciarEntregaEnVivo('${p.codigo_orden}', ${lat}, ${lng}, ${latOrig}, ${lngOrig})" class="p-2.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-slate-950 text-center font-black text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer">
                     <span>🚀</span> <span>Iniciar Entrega</span>
                   </button>
                 `
@@ -263,83 +268,99 @@
     }
 
     // =========================================================================
-    // TRANSMISION EN VIVO DEL GPS DEL REPARTIDOR HACIA LA APP DEL CLIENTE
+    // TRANSMISION GPS REAL DEL REPARTIDOR Y RUTA VIAL EN VIVO (SIN SIMULACIÓN)
     // =========================================================================
-    function iniciarEntregaEnVivo(codigoOrden, latDestino, lngDestino) {
-      currentLiveOrder = {
-        codigo_orden: codigoOrden,
-        latDestino,
-        lngDestino
-      };
+    let courierLiveMap = null;
+    let courierLiveMarker = null;
+
+    async function renderCourierLiveRouteMap(latOrig, lngOrig, latCurr, lngCurr, latDest, lngDest) {
+      const el = document.getElementById('courier-live-map');
+      if (!el || typeof L === 'undefined') return;
+      if (!courierLiveMap) {
+        courierLiveMap = L.map('courier-live-map').setView([latCurr, lngCurr], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(courierLiveMap);
+      }
+      setTimeout(() => courierLiveMap && courierLiveMap.invalidateSize(), 120);
+      courierLiveMap.eachLayer((l) => {
+        if (l instanceof L.Marker || l instanceof L.Polyline) courierLiveMap.removeLayer(l);
+      });
+      L.marker([latOrig, lngOrig]).addTo(courierLiveMap).bindPopup('🏥 Farmacia (Origen)');
+      L.marker([latDest, lngDest]).addTo(courierLiveMap).bindPopup('📍 Destino del Cliente');
+      const motoIcon = L.divIcon({
+        html: '<div style="background:#f59e0b;color:#fff;border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-size:18px;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.4);">🛵</div>',
+        className: '', iconSize: [34, 34], iconAnchor: [17, 17]
+      });
+      courierLiveMarker = L.marker([latCurr, lngCurr], { icon: motoIcon }).addTo(courierLiveMap).bindPopup('🛵 Mi GPS Real');
+
+      try {
+        const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${lngCurr},${latCurr};${lngDest},${latDest}?overview=full&geometries=geojson`);
+        const json = await res.json();
+        if (json && json.code === 'Ok' && json.routes && json.routes[0]) {
+          const pts = json.routes[0].geometry.coordinates.map((c) => [c[1], c[0]]);
+          const poly = L.polyline(pts, { color: '#14b8a6', weight: 5 }).addTo(courierLiveMap);
+          courierLiveMap.fitBounds(poly.getBounds(), { padding: [25, 25] });
+          return;
+        }
+      } catch (e) {}
+      const fb = [[latOrig, lngOrig], [latCurr, lngCurr], [latDest, lngDest]];
+      L.polyline(fb, { color: '#14b8a6', weight: 4, dashArray: '6,6' }).addTo(courierLiveMap);
+      courierLiveMap.fitBounds(L.latLngBounds(fb), { padding: [25, 25] });
+    }
+
+    function iniciarEntregaEnVivo(codigoOrden, latDestino, lngDestino, latOrigen = 18.4746, lngOrigen = -69.9328) {
+      currentLiveOrder = { codigo_orden: codigoOrden, latDestino, lngDestino, latOrigen, lngOrigen };
 
       document.getElementById('live-delivery-banner').classList.remove('hidden');
       document.getElementById('live-order-code').textContent = codigoOrden;
-      showToast(`🚀 Entrega en vivo iniciada para ${codigoOrden}`);
+      const statusTxt = document.getElementById('live-gps-status-txt');
 
-      // Actualizar estado en servidor a EN_CAMINO
-      getActiveFarmaciaId().then((fid) => {
-        fetch('/api/delivery/iniciar-entrega', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            farmacia_id: fid,
-            codigo_orden: codigoOrden,
-            latitud: 18.4746,
-            longitud: -69.9328
-          })
+      const startAtCoords = (lat, lng, realGps) => {
+        getActiveFarmaciaId().then((fid) => {
+          fetch('/api/delivery/iniciar-entrega', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              farmacia_id: fid,
+              codigo_orden: codigoOrden,
+              latitud: lat,
+              longitud: lng
+            })
+          });
         });
-      });
+        renderCourierLiveRouteMap(latOrigen, lngOrigen, lat, lng, latDestino, lngDestino);
+        if (statusTxt) {
+          statusTxt.textContent = realGps
+            ? `📡 Señal GPS real activa (${lat.toFixed(5)}, ${lng.toFixed(5)}) — Cliente y farmacia ven tu ruta en vivo.`
+            : '⚠️ Activa el permiso de ubicación GPS en tu celular para transmitir tu movimiento real por la ruta.';
+        }
+      };
 
-      // Iniciar seguimiento continuo de GPS mediante watchPosition
       if (navigator.geolocation) {
         if (watchGpsId) navigator.geolocation.clearWatch(watchGpsId);
-
+        navigator.geolocation.getCurrentPosition(
+          (pos) => startAtCoords(pos.coords.latitude, pos.coords.longitude, true),
+          () => startAtCoords(latOrigen, lngOrigen, false),
+          { enableHighAccuracy: true, timeout: 6000 }
+        );
         watchGpsId = navigator.geolocation.watchPosition(
           (pos) => {
             const cLat = pos.coords.latitude;
             const cLng = pos.coords.longitude;
             transmitirGpsAlServidor(codigoOrden, cLat, cLng);
+            if (courierLiveMarker) courierLiveMarker.setLatLng([cLat, cLng]);
+            if (statusTxt) statusTxt.textContent = `📡 GPS real en vivo (${cLat.toFixed(5)}, ${cLng.toFixed(5)}) — Siguiendo ruta al cliente.`;
           },
           (err) => {
-            console.warn('Error en watchPosition:', err);
-            // Simular avance fluido si el dispositivo no permite GPS real en desarrollo
-            simularTrayectoriaGPS(codigoOrden, latDestino, lngDestino);
+            console.warn('GPS del dispositivo no disponible:', err);
           },
-          { enableHighAccuracy: true, maximumAge: 2000, timeout: 5000 }
+          { enableHighAccuracy: true, maximumAge: 2500, timeout: 8000 }
         );
       } else {
-        simularTrayectoriaGPS(codigoOrden, latDestino, lngDestino);
+        startAtCoords(latOrigen, lngOrigen, false);
       }
 
+      showToast(`🚀 Entrega real iniciada para #${codigoOrden}`);
       renderOrders();
-    }
-
-    let simInterval = null;
-    function simularTrayectoriaGPS(codigoOrden, latDestino, lngDestino) {
-      if (simInterval) clearInterval(simInterval);
-      let step = 0;
-      const totalSteps = 25;
-      const startLat = 18.4746;
-      const startLng = -69.9328;
-
-      simInterval = setInterval(() => {
-        if (!currentLiveOrder || currentLiveOrder.codigo_orden !== codigoOrden) {
-          clearInterval(simInterval);
-          return;
-        }
-        step++;
-        const factor = Math.min(1.0, step / totalSteps);
-        const curLat = startLat + (latDestino - startLat) * factor;
-        const curLng = startLng + (lngDestino - startLng) * factor;
-        const eta = Math.max(1, Math.round((1.0 - factor) * 15));
-
-        transmitirGpsAlServidor(codigoOrden, curLat, curLng, eta);
-
-        if (factor >= 1.0) {
-          clearInterval(simInterval);
-          showToast('🛵 Has llegado al destino del cliente.');
-        }
-      }, 4000);
     }
 
     async function transmitirGpsAlServidor(codigoOrden, lat, lng, eta = null) {
@@ -366,7 +387,6 @@
       if (!currentLiveOrder) return;
       const cod = currentLiveOrder.codigo_orden;
       if (watchGpsId) navigator.geolocation.clearWatch(watchGpsId);
-      if (simInterval) clearInterval(simInterval);
 
       try {
         const fid = await getActiveFarmaciaId();

@@ -459,6 +459,23 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "trial_balance": balance})
                 return
 
+            if path == "/api/branches/linked":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                linked = db.get_linked_branches(farmacia_id)
+                self._send_json(200, {"ok": True, **linked})
+                return
+
+            if path == "/api/branches/stock-check":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                q_str = query.get("q", [""])[0]
+                branches_stock = db.check_linked_branches_stock(farmacia_id, q_str)
+                self._send_json(200, {"ok": True, "query": q_str, "branches": branches_stock})
+                return
+
             if path == "/api/inventory/lots":
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 if not self._require_pharmacy_auth(farmacia_id):
@@ -472,7 +489,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                             rows = conn.execute(
                                 """
                                 SELECT id, producto_id, numero_lote, fecha_vencimiento, cantidad_disponible
-                                FROM lotes_inventario
+                                FROM inventario_lotes
                                 WHERE farmacia_id = ? AND producto_id = ? AND cantidad_disponible > 0
                                 ORDER BY fecha_vencimiento ASC, id ASC
                                 """,
@@ -482,7 +499,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                             rows = conn.execute(
                                 """
                                 SELECT id, producto_id, numero_lote, fecha_vencimiento, cantidad_disponible
-                                FROM lotes_inventario
+                                FROM inventario_lotes
                                 WHERE farmacia_id = ? AND cantidad_disponible > 0
                                 ORDER BY fecha_vencimiento ASC, id ASC
                                 """,
@@ -793,6 +810,12 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 farmacia_id = int(query.get("farmacia_id", ["1"])[0])
                 items = db.list_unmet_demand(farmacia_id=farmacia_id)
                 self._send_json(200, {"ok": True, "items": items, "total_faltantes": len(items)})
+                return
+
+            if path == "/api/delivery/repartidores":
+                farmacia_id = int(query.get("farmacia_id", ["1"])[0])
+                couriers = db.list_registered_couriers(farmacia_id=farmacia_id)
+                self._send_json(200, {"ok": True, "repartidores": couriers, "total": len(couriers)})
                 return
 
             if path == "/api/delivery/pedidos-pendientes":
@@ -1450,8 +1473,69 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/pharmacy/delete":
                 farmacia_id = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(farmacia_id):
+                    return
                 deleted_info = db.delete_pharmacy(farmacia_id)
                 self._send_json(200, {"ok": True, "deleted": deleted_info})
+                return
+
+            if path == "/api/branches/create-linked":
+                current_fid = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(current_fid):
+                    return
+                res = db.create_linked_branch(current_fid, body)
+                self._send_json(201, {"ok": True, **res})
+                return
+
+            if path == "/api/branches/link":
+                current_fid = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(current_fid):
+                    return
+                target_fid = int(body.get("target_farmacia_id", 0) or 0)
+                target_user = str(body.get("target_username", "")).strip()
+                target_pass = str(body.get("target_clave_acceso", "")).strip()
+                res = db.link_existing_branch(current_fid, target_fid, target_user, target_pass)
+                self._send_json(200, {"ok": True, **res})
+                return
+
+            if path == "/api/branches/unlink":
+                current_fid = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(current_fid):
+                    return
+                target_fid = int(body.get("target_farmacia_id", current_fid) or current_fid)
+                res = db.unlink_branch(current_fid, target_fid)
+                self._send_json(200, {"ok": True, **res})
+                return
+
+            if path == "/api/branches/switch":
+                current_fid = safe_farmacia_id(body, 0)
+                if not self._require_admin_role(current_fid):
+                    return
+                target_fid = int(body.get("target_farmacia_id", 0) or 0)
+                if target_fid <= 0 or not db.are_branches_linked(current_fid, target_fid):
+                    self._send_json(
+                        403,
+                        {"ok": False, "error": "Acceso denegado: la sucursal destino no está vinculada a tu grupo de sucursales."},
+                    )
+                    return
+                target_cfg = db.get_pharmacy_config(target_fid)
+                if not target_cfg:
+                    self._send_json(404, {"ok": False, "error": "Sucursal destino no encontrada."})
+                    return
+                cur_user = self._get_authenticated_user() or {}
+                admin_user = str(target_cfg.get("usuario_admin") or cur_user.get("username") or "admin")
+                target_cfg["usuario_actual"] = admin_user
+                target_cfg["rol_actual"] = "ADMINISTRADOR"
+                jwt_payload = {
+                    "sub": str(target_fid),
+                    "farmacia_id": target_fid,
+                    "username": admin_user,
+                    "role": "ROL_ADMIN_CAJA",
+                    "staff_role": "ADMINISTRADOR",
+                    "rol_actual": "ADMINISTRADOR",
+                }
+                new_token = SimpleJWT.encode(jwt_payload, expires_in=86400 * 7)
+                self._send_json(200, {"ok": True, "token": new_token, "pharmacy": target_cfg})
                 return
 
             if path == "/api/staff":
@@ -1643,17 +1727,14 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 if not self._require_pharmacy_auth(farmacia_id):
                     return
                 res = db.create_caja_arqueo_corte(farmacia_id=farmacia_id, data=body)
+                if isinstance(res, dict) and "ok" not in res:
+                    res = {"ok": True, **res}
                 self._send_json(200, res)
                 return
 
             if path in ("/api/admin/users", "/api/staff/save-user"):
                 farmacia_id = safe_farmacia_id(body, 1)
-                current_user = self._get_authenticated_user()
-                actor_role = str(body.get("actor_role", "")).upper()
-                if not actor_role and current_user:
-                    actor_role = str(current_user.get("role") or current_user.get("rol") or "").upper()
-                if actor_role not in ("ADMINISTRADOR", "ROL_ADMIN_CAJA", "ADMIN"):
-                    self._send_json(403, {"ok": False, "error": "Acceso denegado: Se requiere rol ROL_ADMIN_CAJA para gestionar personal y permisos."})
+                if not self._require_admin_role(farmacia_id):
                     return
                 user_res = db.save_staff_user(farmacia_id=farmacia_id, data=body)
                 self._send_json(200, {"ok": True, "user": user_res})
@@ -1661,6 +1742,8 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
 
             if path in ("/api/admin/users/delete", "/api/staff/delete-user"):
                 farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_admin_role(farmacia_id):
+                    return
                 staff_id = int(body.get("staff_id", body.get("user_id", 0)))
                 db.delete_seller(farmacia_id, staff_id)
                 self._send_json(200, {"ok": True, "mensaje": "Usuario eliminado correctamente."})
@@ -1755,6 +1838,30 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "items": items, "total_faltantes": len(items)})
                 return
 
+            if path == "/api/delivery/registrar-repartidor":
+                farmacia_id = safe_farmacia_id(body, 1)
+                res = db.register_courier_from_app(
+                    farmacia_id=farmacia_id,
+                    nombre_completo=str(body.get("nombre_completo", "")),
+                    telefono=str(body.get("telefono", "")),
+                    vehiculo=str(body.get("vehiculo", "")),
+                    username=str(body.get("username", "")),
+                    clave_acceso=str(body.get("clave_acceso", "")),
+                    lat=float(body.get("latitud") or 0.0),
+                    lng=float(body.get("longitud") or 0.0),
+                )
+                self._send_json(201, res)
+                return
+
+            if path == "/api/delivery/repartidor-gps-heartbeat":
+                farmacia_id = safe_farmacia_id(body, 1)
+                username = str(body.get("username", "")).strip()
+                lat = float(body.get("latitud") or 0.0)
+                lng = float(body.get("longitud") or 0.0)
+                res = db.update_courier_heartbeat_gps(farmacia_id, username, lat, lng)
+                self._send_json(200, res)
+                return
+
             if path == "/api/delivery/login-repartidor":
                 farmacia_id = safe_farmacia_id(body, 1)
                 username = str(body.get("username", "")).strip()
@@ -1771,7 +1878,10 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                 rep_nombre = str(body.get("repartidor_nombre", "")).strip()
                 rep_tel = str(body.get("repartidor_telefono", "")).strip()
                 rep_veh = str(body.get("repartidor_vehiculo", "")).strip()
-                res = db.assign_courier_to_order(farmacia_id, order_code, rep_nombre, rep_tel, rep_veh)
+                iniciar_envio = bool(body.get("iniciar_envio", False))
+                res = db.assign_courier_to_order(
+                    farmacia_id, order_code, rep_nombre, rep_tel, rep_veh, iniciar_envio=iniciar_envio
+                )
                 self._send_json(200, res)
                 return
 
@@ -1801,7 +1911,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/delivery/actualizar-estado":
                 farmacia_id = safe_farmacia_id(body, 1)
                 order_code = str(body.get("codigo_orden", ""))
-                estado = str(body.get("estado_delivery", "EN_CAMINO"))
+                estado = str(body.get("estado_delivery") or body.get("estado") or "EN_CAMINO")
                 prog = body.get("progreso_pct")
                 prog_val = float(prog) if prog is not None else None
                 res = db.update_delivery_tracking_status(farmacia_id, order_code, estado, prog_val)
@@ -1971,12 +2081,18 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                     if body.get("modalidad_entrega") == "DOMICILIO" or "DOMICILIO" in str(body.get("cliente_direccion", "")):
                         with db._get_connection(order_record["farmacia_id"]) as conn:
                             now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                            # Extraer coordenadas GPS del cliente si fueron capturadas
-                            c_lat = float(body.get("latitud_entrega", 18.4835))
-                            c_lng = float(body.get("longitud_entrega", -69.9405))
-                            c_dir_txt = str(body.get("direccion_texto", body.get("cliente_direccion", "")))
-                            c_tel = str(body.get("telefono_contacto", body.get("cliente_telefono", "")))
-                            c_meds = ", ".join([f"{it.get('cantidad', 1)}x {it.get('presentacion', 'Unid.')} {it.get('product', {}).get('nombre_comercial', '')}" for it in body.get("items", [])]) or "Medicamentos varios"
+                            f_lat = float(cfg.get("lat_farmacia") or 0.0)
+                            f_lng = float(cfg.get("lng_farmacia") or 0.0)
+                            orig_lat = f_lat if abs(f_lat) > 0.01 else 18.4746
+                            orig_lng = f_lng if abs(f_lng) > 0.01 else -69.9328
+                            # Extraer coordenadas GPS reales del cliente si fueron capturadas/geocodificadas
+                            raw_c_lat = body.get("latitud_entrega")
+                            raw_c_lng = body.get("longitud_entrega")
+                            c_lat = float(raw_c_lat) if raw_c_lat not in (None, "", 0, "0") else orig_lat
+                            c_lng = float(raw_c_lng) if raw_c_lng not in (None, "", 0, "0") else orig_lng
+                            c_dir_txt = str(body.get("direccion_texto", body.get("cliente_direccion", ""))).strip()
+                            c_tel = str(body.get("telefono_contacto", body.get("cliente_telefono", ""))).strip()
+                            c_meds = ", ".join([f"{it.get('cantidad', 1)}x {it.get('presentacion', 'Unid.')} {it.get('product', {}).get('nombre_comercial', '')}" for it in body.get("items", [])]) or "Medicamentos solicitados"
                             c_tot = float(order_record.get("total_neto", 0.0))
 
                             rep_nom = str(body.get("repartidor_nombre", "")).strip() or "Por asignar"
@@ -1996,8 +2112,8 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                                     ?, ?, ?, ?,
                                     ?, ?,
                                     ?, ?, ?, 'LISTO_PARA_ENTREGA',
-                                    18.4746, -69.9328, ?, ?,
-                                    18.4746, -69.9328, 0.0, 15,
+                                    ?, ?, ?, ?,
+                                    ?, ?, 0.0, 15,
                                     ?, ?
                                 )
                             """, (
@@ -2005,7 +2121,8 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                                 c_dir_txt, c_lat, c_lng, c_tel,
                                 c_meds, c_tot,
                                 rep_nom, rep_tel, rep_veh,
-                                c_lat, c_lng,
+                                orig_lat, orig_lng, c_lat, c_lng,
+                                orig_lat, orig_lng,
                                 now_str, now_str
                             ))
                 except Exception:
@@ -2129,6 +2246,29 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                     usuario=usuario,
                 )
                 self._send_json(200, {"ok": True, "product": updated_product})
+                return
+
+            if path == "/api/inventory/photo-purchase-batch":
+                farmacia_id = safe_farmacia_id(body, 1)
+                if not self._require_pharmacy_auth(farmacia_id):
+                    return
+                current_user = self._get_authenticated_user() or {}
+                actor_role = str(current_user.get("staff_role") or body.get("actor_role") or "").upper()
+                can_update_prices = actor_role not in ("CAJERO", "VENDEDOR")
+                usuario = str(
+                    current_user.get("usuario")
+                    or body.get("usuario")
+                    or "Administrador"
+                )
+                result = db.process_photo_purchase_batch(
+                    farmacia_id=farmacia_id,
+                    items=body.get("items") or [],
+                    proveedor_nombre=str(body.get("proveedor") or ""),
+                    numero_factura=str(body.get("numero_factura") or ""),
+                    usuario=usuario,
+                    can_update_prices=can_update_prices,
+                )
+                self._send_json(200, result)
                 return
 
             if path == "/api/products":

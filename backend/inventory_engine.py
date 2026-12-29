@@ -119,8 +119,20 @@ class InventoryMathEngine:
         - VIGENTE (> 90 días)
         """
         today = reference_date or datetime.now().date()
+        raw_exp = (fecha_vencimiento_str or "").strip()
+        if not raw_exp or raw_exp.upper() in ("N/A", "SIN VENCIMIENTO") or raw_exp.startswith("209"):
+            return {
+                "fecha_vencimiento": "",
+                "dias_para_vencer": 99999,
+                "estado_vencimiento": "SIN_VENCIMIENTO",
+                "etiqueta_vencimiento": "Sin vencimiento",
+                "alerta_vencimiento": False,
+                "es_menor_7_meses": False,
+                "vencido": False,
+                "severidad": 0,
+            }
         try:
-            exp_date = datetime.strptime((fecha_vencimiento_str or "").strip(), "%Y-%m-%d").date()
+            exp_date = datetime.strptime(raw_exp, "%Y-%m-%d").date()
         except Exception:
             exp_date = date(today.year + 1, today.month, today.day)
 
@@ -268,8 +280,8 @@ class InventoryMathEngine:
             exp_info = cls.evaluate_expiration_status(product_row["fecha_vencimiento"])
             if exp_info["vencido"]:
                 raise ValueError(
-                    f"El lote {product_row.get('lote', 'N/A')} de '{product_row['nombre_comercial']}' "
-                    f"está VENCIDO ({product_row['fecha_vencimiento']}). No puede ser dispensado."
+                    f"'{product_row['nombre_comercial']}' está VENCIDO "
+                    f"(vencimiento: {product_row['fecha_vencimiento']}). No puede ser dispensado."
                 )
 
         u_caja_custom = product_row.get("unidades_por_caja")

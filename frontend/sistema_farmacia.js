@@ -430,7 +430,6 @@ async function loadPharmaciesForLogin() {
   hideFarmasysLoader();
 
   const sel = document.getElementById('login-pharmacy-select');
-  const demoList = document.getElementById('demo-credentials-list');
 
   const btnNewHdr = document.getElementById('sys-header-btn-new-pharmacy');
   if (btnNewHdr) {
@@ -808,6 +807,406 @@ async function confirmDeleteCurrentPharmacy() {
 }
 
 /* =========================================================================
+   SUCURSALES VINCULADAS DEL MISMO DUEÑO (BASES DE DATOS INDEPENDIENTES)
+   ========================================================================= */
+
+let _branchStockTimer = null;
+
+async function loadLinkedBranches(fid) {
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+  const activeId = fid || f.id;
+  try {
+    const [resLinked, resAll] = await Promise.all([
+      fetch(`/api/branches/linked?farmacia_id=${activeId}`),
+      fetch('/api/pharmacies'),
+    ]);
+    const dataLinked = await resLinked.json();
+    const dataAll = await resAll.json();
+    const branches = (dataLinked && dataLinked.ok && Array.isArray(dataLinked.branches)) ? dataLinked.branches : [];
+    const allPharmacies = (dataAll && dataAll.ok && Array.isArray(dataAll.pharmacies)) ? dataAll.pharmacies : [];
+    sysState.linkedBranches = branches;
+    sysState.pharmacies = allPharmacies;
+
+    const role = String(f.rol_actual || 'ADMINISTRADOR').toUpperCase();
+    const isAdmin = role !== 'VENDEDOR' && role !== 'CAJERO';
+
+    // 1. Switcher rápido en el header (solo Admin y cuando hay >= 2 sucursales vinculadas)
+    const switchWrap = document.getElementById('sys-linked-branch-switcher-wrap');
+    const switchSel = document.getElementById('sys-linked-branch-select');
+    if (switchWrap && switchSel) {
+      if (isAdmin && branches.length > 1) {
+        switchWrap.classList.remove('hidden');
+        switchWrap.classList.add('flex');
+        switchSel.innerHTML = '';
+        branches.forEach((b) => {
+          const opt = document.createElement('option');
+          opt.value = String(b.id);
+          opt.className = 'bg-slate-900 text-white';
+          opt.textContent = b.ciudad_sector ? `${b.nombre} (${b.ciudad_sector})` : b.nombre;
+          if (Number(b.id) === Number(activeId)) opt.selected = true;
+          switchSel.appendChild(opt);
+        });
+      } else {
+        switchWrap.classList.add('hidden');
+        switchWrap.classList.remove('flex');
+      }
+    }
+
+    // 2. Botón en POS para consultar stock en otras sucursales (Admin y Vendedor cuando hay >= 2 vinculadas)
+    const stockBtn = document.getElementById('btn-pos-branch-stock');
+    if (stockBtn) {
+      if (branches.length > 1) {
+        stockBtn.classList.remove('hidden');
+        stockBtn.classList.add('inline-flex');
+      } else {
+        stockBtn.classList.add('hidden');
+        stockBtn.classList.remove('inline-flex');
+      }
+    }
+
+    // 3. Lista en Configuración -> Sucursales Vinculadas
+    const listEl = document.getElementById('linked-branches-list');
+    if (listEl) {
+      if (branches.length <= 1) {
+        listEl.innerHTML = '<p class="text-slate-500 text-xs bg-slate-50 border border-slate-200 rounded-xl p-3">Esta sucursal aún no tiene otras sucursales vinculadas. Crea una nueva sucursal o vincula una existente abajo.</p>';
+      } else {
+        listEl.innerHTML = '';
+        branches.forEach((b) => {
+          const row = document.createElement('div');
+          row.className = b.is_current
+            ? 'p-3 rounded-2xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-2'
+            : 'p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2';
+
+          const info = document.createElement('div');
+          info.className = 'min-w-0';
+          const title = document.createElement('p');
+          title.className = 'font-extrabold text-slate-900 text-xs';
+          title.textContent = b.is_current ? `✅ ${b.nombre} (Sucursal actual)` : `🏢 ${b.nombre}`;
+          const sub = document.createElement('p');
+          sub.className = 'text-[11px] text-slate-500';
+          sub.textContent = `📍 ${b.ciudad_sector || 'Sin sector'} • ${b.codigo || ''}`;
+          info.appendChild(title);
+          info.appendChild(sub);
+
+          const actions = document.createElement('div');
+          actions.className = 'flex items-center gap-1.5 shrink-0';
+          if (!b.is_current && isAdmin) {
+            const btnGo = document.createElement('button');
+            btnGo.type = 'button';
+            btnGo.className = 'px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[11px] cursor-pointer';
+            btnGo.textContent = '🔄 Cambiar aquí';
+            btnGo.onclick = () => switchToLinkedBranch(b.id);
+
+            const btnUnlink = document.createElement('button');
+            btnUnlink.type = 'button';
+            btnUnlink.className = 'px-2.5 py-1.5 rounded-xl bg-slate-200 hover:bg-rose-100 text-slate-700 hover:text-rose-800 font-bold text-[11px] cursor-pointer';
+            btnUnlink.textContent = 'Desvincular';
+            btnUnlink.onclick = () => confirmUnlinkBranch(b.id, b.nombre);
+
+            actions.appendChild(btnGo);
+            actions.appendChild(btnUnlink);
+          }
+
+          row.appendChild(info);
+          row.appendChild(actions);
+          listEl.appendChild(row);
+        });
+      }
+    }
+
+    // 4. Poblar selector de "Vincular Otra Farmacia Mia Ya Creada"
+    const linkSel = document.getElementById('lb-link-target-select');
+    if (linkSel) {
+      const linkedIds = new Set(branches.map((b) => Number(b.id)));
+      const candidates = allPharmacies.filter((p) => !linkedIds.has(Number(p.id)));
+      linkSel.innerHTML = '';
+      if (!candidates.length) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '(No hay otras farmacias sin vincular)';
+        linkSel.appendChild(opt);
+      } else {
+        candidates.forEach((p) => {
+          const opt = document.createElement('option');
+          opt.value = String(p.id);
+          opt.textContent = p.ciudad_sector ? `${p.nombre} • ${p.ciudad_sector}` : p.nombre;
+          linkSel.appendChild(opt);
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('Error cargando sucursales vinculadas:', err);
+  }
+}
+
+async function switchToLinkedBranch(targetVal) {
+  const f = sysState.authenticatedPharmacy;
+  const targetId = parseInt(targetVal, 10);
+  if (!f || !targetId || Number(targetId) === Number(f.id)) return;
+  try {
+    const res = await fetch('/api/branches/switch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ farmacia_id: f.id, target_farmacia_id: targetId }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showToast(data.error || 'No se pudo cambiar de sucursal.', 'error');
+      await loadLinkedBranches(f.id);
+      return;
+    }
+    enterAuthenticatedWorkspace(data.pharmacy, data.token);
+    showToast(`🏢 Cambiaste a ${data.pharmacy.nombre} (${data.pharmacy.ciudad_sector || 'Sucursal'}) sin volver a iniciar sesión.`);
+  } catch (err) {
+    showToast('Error de conexión al cambiar de sucursal.', 'error');
+  }
+}
+
+async function submitCreateLinkedBranch(event) {
+  if (event) event.preventDefault();
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+
+  const nombre = (document.getElementById('lb-new-name')?.value || '').trim();
+  const sector = (document.getElementById('lb-new-sector')?.value || '').trim();
+  const direccion = (document.getElementById('lb-new-address')?.value || '').trim() || sector;
+  const telefono = (document.getElementById('lb-new-phone')?.value || '').trim();
+  const username = (document.getElementById('lb-new-user')?.value || '').trim();
+  const clave = (document.getElementById('lb-new-pass')?.value || '').trim();
+
+  if (!nombre || !sector || !username || !clave) {
+    showToast('Completa nombre, sector, usuario y clave de la nueva sucursal.', 'error');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/branches/create-linked', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: f.id,
+        nombre: nombre,
+        ciudad_sector: sector,
+        direccion: direccion,
+        telefono: telefono || '809-555-0000',
+        telefono_whatsapp: (telefono || '18095550000').replace(/\D/g, ''),
+        usuario_admin: username,
+        clave_acceso: clave,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showToast(data.error || 'No se pudo crear la sucursal vinculada.', 'error');
+      return;
+    }
+    ['lb-new-name', 'lb-new-sector', 'lb-new-address', 'lb-new-phone', 'lb-new-user', 'lb-new-pass'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const det = document.getElementById('details-create-linked-branch');
+    if (det) det.open = false;
+    showToast(`✅ Sucursal "${nombre}" creada con base de datos propia y vinculada a tu cuenta.`);
+    await loadLinkedBranches(f.id);
+  } catch (err) {
+    showToast('Error de conexión al crear sucursal vinculada.', 'error');
+  }
+}
+
+async function submitLinkExistingBranch(event) {
+  if (event) event.preventDefault();
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+  const targetId = parseInt(document.getElementById('lb-link-target-select')?.value || '0', 10);
+  const targetUser = (document.getElementById('lb-link-user')?.value || '').trim();
+  const targetPass = (document.getElementById('lb-link-pass')?.value || '').trim();
+
+  if (!targetId || !targetUser || !targetPass) {
+    showToast('Selecciona la otra sucursal e ingresa su usuario y clave de Administrador.', 'error');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/branches/link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: f.id,
+        target_farmacia_id: targetId,
+        target_username: targetUser,
+        target_clave_acceso: targetPass,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showToast(data.error || 'Credenciales incorrectas o no se pudo vincular.', 'error');
+      return;
+    }
+    const uEl = document.getElementById('lb-link-user');
+    const pEl = document.getElementById('lb-link-pass');
+    if (uEl) uEl.value = '';
+    if (pEl) pEl.value = '';
+    const det = document.getElementById('details-link-existing-branch');
+    if (det) det.open = false;
+    showToast(`🔗 Sucursal "${data.linked_branch?.nombre || ''}" vinculada correctamente.`);
+    await loadLinkedBranches(f.id);
+  } catch (err) {
+    showToast('Error de conexión al vincular sucursal.', 'error');
+  }
+}
+
+async function confirmUnlinkBranch(targetId, targetName) {
+  const f = sysState.authenticatedPharmacy;
+  if (!f) return;
+  if (!window.confirm(`¿Desvincular "${targetName}" de tu grupo de sucursales?\n\nNingún dato ni medicamento se borrará; simplemente volverá a requerir inicio de sesión independiente.`)) {
+    return;
+  }
+  try {
+    const res = await fetch('/api/branches/unlink', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ farmacia_id: f.id, target_farmacia_id: Number(targetId) }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showToast(data.error || 'No se pudo desvincular.', 'error');
+      return;
+    }
+    showToast(`Sucursal "${targetName}" desvinculada.`);
+    await loadLinkedBranches(f.id);
+  } catch (err) {
+    showToast('Error de conexión al desvincular sucursal.', 'error');
+  }
+}
+
+function openBranchStockModal(initialQuery = '') {
+  const inp = document.getElementById('branch-stock-query');
+  if (inp) {
+    const posSearch = document.getElementById('pos-barcode-input')?.value?.trim() || '';
+    inp.value = initialQuery || posSearch || '';
+  }
+  showModal('branch-stock-modal');
+  runBranchStockSearch();
+  setTimeout(() => inp?.focus(), 80);
+}
+
+function closeBranchStockModal() {
+  hideModal('branch-stock-modal');
+}
+
+function runBranchStockSearch() {
+  clearTimeout(_branchStockTimer);
+  _branchStockTimer = setTimeout(_executeBranchStockSearch, 150);
+}
+
+async function _executeBranchStockSearch() {
+  const f = sysState.authenticatedPharmacy;
+  const container = document.getElementById('branch-stock-results');
+  if (!f || !container) return;
+  const q = (document.getElementById('branch-stock-query')?.value || '').trim();
+
+  container.innerHTML = '<p class="text-center text-slate-400 py-6">Consultando stock en tus otras sucursales...</p>';
+  try {
+    const res = await fetch(`/api/branches/stock-check?farmacia_id=${f.id}&q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    if (!data.ok) {
+      container.innerHTML = `<p class="text-center text-rose-600 py-6 font-bold">${data.error || 'No se pudo consultar.'}</p>`;
+      return;
+    }
+    const list = data.branches || [];
+    if (!list.length) {
+      container.innerHTML = '<p class="text-center text-slate-500 py-6">No tienes otras sucursales vinculadas. Vincula tus sucursales en <strong>Configuración → Sucursales Vinculadas</strong>.</p>';
+      return;
+    }
+
+    container.innerHTML = '';
+    list.forEach((b) => {
+      const card = document.createElement('div');
+      card.className = 'rounded-2xl border border-slate-200 bg-slate-50/70 overflow-hidden';
+
+      const hdr = document.createElement('div');
+      hdr.className = 'px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2';
+      const titleDiv = document.createElement('div');
+      const hTitle = document.createElement('p');
+      hTitle.className = 'font-extrabold text-xs';
+      hTitle.textContent = `🏢 ${b.nombre} • 📍 ${b.ciudad_sector || 'Sin sector'}`;
+      const hSub = document.createElement('p');
+      hSub.className = 'text-[10px] text-teal-300';
+      hSub.textContent = b.telefono ? `📞 ${b.telefono}` : 'Base de datos independiente';
+      titleDiv.appendChild(hTitle);
+      titleDiv.appendChild(hSub);
+      hdr.appendChild(titleDiv);
+
+      const waDigits = String(b.telefono_whatsapp || b.telefono || '').replace(/\D/g, '');
+      if (waDigits) {
+        const waBtn = document.createElement('a');
+        const msg = encodeURIComponent(`Hola ${b.nombre}, desde ${f.nombre} consultamos disponibilidad de: ${q || 'un medicamento'}. ¿Nos lo pueden reservar?`);
+        waBtn.href = `https://wa.me/${waDigits}?text=${msg}`;
+        waBtn.target = '_blank';
+        waBtn.className = 'px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[10px]';
+        waBtn.textContent = '💬 Pedir por WhatsApp';
+        hdr.appendChild(waBtn);
+      }
+      card.appendChild(hdr);
+
+      const body = document.createElement('div');
+      body.className = 'p-3 space-y-2';
+      if (!b.matches || !b.matches.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-slate-400 text-center py-2 text-[11px]';
+        empty.textContent = q
+          ? `Sin existencias disponibles para "${q}" en esta sucursal.`
+          : 'Sin medicamentos con stock disponible en esta sucursal.';
+        body.appendChild(empty);
+      } else {
+        b.matches.forEach((m) => {
+          const item = document.createElement('div');
+          item.className = 'p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2';
+          const left = document.createElement('div');
+          left.className = 'min-w-0';
+          const mName = document.createElement('p');
+          mName.className = 'font-extrabold text-slate-900 text-xs truncate';
+          mName.textContent = `${m.nombre_comercial}${m.concentracion ? ' ' + m.concentracion : ''} (${m.unidad_minima_nombre})`;
+          const mSub = document.createElement('p');
+          mSub.className = 'text-[11px] text-slate-500 truncate';
+          mSub.textContent = `${m.principio_activo || ''} • 📍 ${m.ubicacion_anaquel || 'Anaquel'}`;
+          left.appendChild(mName);
+          left.appendChild(mSub);
+
+          const right = document.createElement('div');
+          right.className = 'text-right shrink-0';
+          const stkBadge = document.createElement('span');
+          stkBadge.className = 'inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-black text-[11px]';
+          stkBadge.textContent = `📦 ${m.stock_total_unidades} u.${m.cajas_disponibles > 0 ? ' (' + m.cajas_disponibles + ' cj)' : ''}`;
+          const priceEl = document.createElement('p');
+          priceEl.className = 'text-[11px] font-bold text-slate-700 mt-0.5';
+          priceEl.textContent = formatRD(m.precio_base);
+          right.appendChild(stkBadge);
+          right.appendChild(priceEl);
+
+          item.appendChild(left);
+          item.appendChild(right);
+          body.appendChild(item);
+        });
+      }
+      card.appendChild(body);
+      container.appendChild(card);
+    });
+  } catch (err) {
+    container.innerHTML = '<p class="text-center text-rose-600 py-6 font-bold">Error de conexión al consultar otras sucursales.</p>';
+  }
+}
+
+window.loadLinkedBranches = loadLinkedBranches;
+window.switchToLinkedBranch = switchToLinkedBranch;
+window.submitCreateLinkedBranch = submitCreateLinkedBranch;
+window.submitLinkExistingBranch = submitLinkExistingBranch;
+window.confirmUnlinkBranch = confirmUnlinkBranch;
+window.openBranchStockModal = openBranchStockModal;
+window.closeBranchStockModal = closeBranchStockModal;
+window.runBranchStockSearch = runBranchStockSearch;
+
+/* =========================================================================
    NAVEGACIÓN DE MÓDULOS Y CARGA DE DATOS DE LA FARMACIA AUTENTICADA
    ========================================================================= */
 
@@ -1048,6 +1447,7 @@ async function refreshPharmacyWorkspace() {
     loadSysWhatsAppLogs(fid),
     loadAndRenderComparativeStats(fid),
     loadPromotionalKits(fid),
+    loadLinkedBranches(fid),
   ]);
 }
 
@@ -1256,11 +1656,19 @@ function handlePosSearchInput(val) {
   });
 
   if (!matches.length) {
+    const hasLinked = (sysState.linkedBranches || []).length > 1;
     dropdown.innerHTML = `
       <div class="p-4 text-center text-xs text-slate-500 font-medium">
         No se encontró ningún medicamento o mercancía con "<strong>${q}</strong>".
-        <div class="mt-2.5">
-          <button type="button" onclick="openNewProductModal()" class="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow-xs">
+        <div class="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+          ${
+            hasLinked
+              ? `<button type="button" onclick="openBranchStockModal('${escapeQuote(q)}')" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs shadow-xs cursor-pointer">
+                  🏪 Buscar "${q}" en otra sucursal
+                </button>`
+              : ''
+          }
+          <button type="button" onclick="openNewProductModal()" class="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow-xs cursor-pointer">
             ➕ Registrar "${q}" en el Sistema
           </button>
         </div>
@@ -1349,17 +1757,13 @@ function handlePosSearchInput(val) {
                 <span>📍</span> <span>${ubicacion}</span>
               </span>
 
-              <!-- d) Lote y Vencimiento (FEFO: despachar primero lo que vence antes) -->
-              <span class="inline-flex items-center gap-1 font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200 font-mono">
-                <span>🏷️</span> <span>Lote: ${escapeQuote(p.lote || 'S/L')}</span>
-              </span>
-
+              <!-- d) Fecha de Vencimiento (FEFO: despachar primero lo que vence antes) -->
               ${
                 isExpired
                   ? `<span class="inline-flex items-center gap-1 font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-300">⛔ Vencido (${escapeQuote(p.fecha_vencimiento || '')})</span>`
                   : (p.vencimiento && p.vencimiento.alerta_7_meses)
-                  ? `<span class="inline-flex items-center gap-1 font-black text-orange-800 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-300" title="Despachar primero (FEFO)">⏳ FEFO: ${escapeQuote(p.fecha_vencimiento || '')}</span>`
-                  : p.fecha_vencimiento
+                  ? `<span class="inline-flex items-center gap-1 font-black text-orange-800 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-300" title="Despachar primero (FEFO)">⏳ Vence: ${escapeQuote(p.fecha_vencimiento || '')}</span>`
+                  : (p.fecha_vencimiento && !String(p.fecha_vencimiento).startsWith('209'))
                   ? `<span class="inline-flex items-center gap-1 font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200">📅 Vence: ${escapeQuote(p.fecha_vencimiento)}</span>`
                   : ''
               }
@@ -1367,7 +1771,11 @@ function handlePosSearchInput(val) {
               <!-- e) Stock disponible -->
               ${
                 stock <= 0
-                  ? `<span class="font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">Sin stock</span>`
+                  ? `<span class="font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">Sin stock</span>${
+                      (sysState.linkedBranches || []).length > 1
+                        ? `<button type="button" onclick="event.stopPropagation(); openBranchStockModal('${escapeQuote(p.nombre_comercial || '')}')" class="px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[10px] cursor-pointer">🏪 Ver en otra sucursal</button>`
+                        : ''
+                    }`
                   : isLowStock
                   ? `<span class="font-black text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">⚠️ Stock: ${stock}</span>`
                   : `<span class="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">📦 Stock: ${stock}</span>`
@@ -1409,6 +1817,7 @@ function selectProductFromSearch(productId) {
   const input = document.getElementById('pos-barcode-input');
   if (input) {
     input.value = '';
+  input.focus();
     input.focus();
   }
 }
@@ -1550,18 +1959,24 @@ function handlePosBarcodeSubmit(event) {
   let pres = document.getElementById('pos-scan-presentation').value;
   if (!q) return;
 
-  const product = sysState.products.find(
-    (p) =>
-      p.codigo_barras.toLowerCase() === q ||
-      p.nombre_comercial.toLowerCase().includes(q)
-  );
+  const qClean = q.replace(/\s+/g, '');
+  const qNoZero = qClean.replace(/^0+/, '');
+  const product =
+    sysState.products.find((p) => {
+      const cb = String(p.codigo_barras || '').trim().toLowerCase();
+      if (!cb) return false;
+      return cb === qClean || (qNoZero.length >= 8 && cb.replace(/^0+/, '') === qNoZero);
+    }) ||
+    sysState.products.find((p) =>
+      String(p.nombre_comercial || '').toLowerCase().includes(q)
+    );
   if (!product) {
     showToast('Medicamento o mercancía no encontrada en el inventario.', 'error');
     return;
   }
   if (product.vencimiento.vencido) {
     showToast(
-      `⛔ BLOQUEO SANITARIO: El lote ${product.lote} está VENCIDO (${product.vencimiento.fecha_vencimiento}).`,
+      `⛔ BLOQUEO SANITARIO: "${product.nombre_comercial}" está VENCIDO (${product.vencimiento.fecha_vencimiento}).`,
       'error'
     );
     return;
@@ -1600,6 +2015,7 @@ function handlePosBarcodeSubmit(event) {
   else sysState.posCart.push({ product, presentacion: pres, cantidad: 1 });
 
   input.value = '';
+  input.focus();
   const dropdown = document.getElementById('pos-search-dropdown');
   if (dropdown) dropdown.classList.add('hidden');
   renderPosCart();
@@ -1830,7 +2246,7 @@ function renderPosCart() {
               }">${isMerch ? '🧴' : '💊'}</span>
               <p class="font-extrabold text-slate-900">${p.nombre_comercial}</p>
             </div>
-            <p class="text-[10px] font-mono text-slate-400">Lote: ${p.lote} • Anaquel: ${
+            <p class="text-[10px] font-mono text-slate-400">Anaquel: ${
               p.ubicacion_anaquel || 'A-01'
             } • Disp: ${p.inventario.stock_total_unidades}u</p>
           </td>
@@ -2301,10 +2717,72 @@ function setSalesHistoryPeriod(periodo) {
   loadSysTransactions();
 }
 
+async function loadDeliveryCouriersCache(fid) {
+  const id = fid || (sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.id) || 1;
+  try {
+    const res = await fetch(`/api/delivery/repartidores?farmacia_id=${id}`);
+    const data = await res.json();
+    const list = (data && data.ok && Array.isArray(data.repartidores)) ? data.repartidores : [];
+    sysState.deliveryCouriers = list;
+  } catch (e) {
+    if (!Array.isArray(sysState.deliveryCouriers)) sysState.deliveryCouriers = [];
+  }
+}
+
+function buildDeliveryCourierOptionsHtml(selectedName = '') {
+  const list = Array.isArray(sysState.deliveryCouriers) ? sysState.deliveryCouriers : [];
+  if (!list.length) {
+    return '<option value="">Sin delivery registrado (0)</option>';
+  }
+  return '<option value="">Elegir delivery registrado...</option>' + list.map((u) => {
+    const gpsTag = u.gps_en_linea ? '🟢 GPS activo' : '⚪ GPS en espera';
+    const val = `${u.nombre_completo} (${u.username})`;
+    const isSel = selectedName && selectedName.includes(u.nombre_completo) ? 'selected' : '';
+    return `<option value="${escapeBarcodeXml(val)}" ${isSel}>🛵 ${escapeBarcodeXml(u.nombre_completo)} — ${gpsTag}</option>`;
+  }).join('');
+}
+
+async function dispatchAppOrderWithDelivery(orderId, orderCode, selectDomId) {
+  const sel = document.getElementById(selectDomId);
+  const repName = sel ? sel.value.trim() : '';
+  if (!repName) {
+    showToast('Selecciona primero el delivery que llevará este pedido (o regístralo en Personal y Roles).', 'error');
+    if (sel) sel.focus();
+    return;
+  }
+  const fid = Number((sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.id) || 1);
+  try {
+    const res = await fetch('/api/delivery/asignar-repartidor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: fid,
+        codigo_orden: orderCode,
+        repartidor_nombre: repName,
+        iniciar_envio: true,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showToast(data.error || 'No se pudo asignar el delivery al pedido.', 'error');
+      return;
+    }
+    showToast(`🚀 Pedido #${orderCode} enviado con ${data.repartidor_nombre}. Iniciando mapa en tiempo real...`, 'success');
+    await loadSysTransactions(fid);
+    await openPosDeliveryTrackingModal(orderCode);
+  } catch (e) {
+    showToast('Error de conexión al enviar pedido con delivery.', 'error');
+  }
+}
+window.dispatchAppOrderWithDelivery = dispatchAppOrderWithDelivery;
+
 async function loadSysTransactions(fid) {
   const id = fid || sysState.authenticatedPharmacy.id;
   const periodo = sysState.salesHistoryPeriod || 'HOY';
-  const res = await fetch(`/api/transactions?farmacia_id=${id}&periodo=${periodo}`);
+  const [res] = await Promise.all([
+    fetch(`/api/transactions?farmacia_id=${id}&periodo=${periodo}`),
+    loadDeliveryCouriersCache(id),
+  ]);
   const data = await res.json();
   if (!data.ok) return;
   sysState.transactions = data.transactions;
@@ -2348,25 +2826,26 @@ function renderPosWebOrdersInbox() {
           </div>
           <p class="font-bold text-slate-800">👤 ${order.cliente_nombre} • 📱 +${order.cliente_telefono}</p>
           <p class="text-[11px] text-teal-800 font-bold">💳 ${order.metodo_pago} — ${formatRD(order.total)}</p>
-          <div class="flex items-center justify-between pt-1">
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
             ${
               order.receta_imagen_url
-                ? `<button onclick="openPrescriptionModal(${order.id})" class="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-[11px]">
-                    🔍 Ver Receta Médica
+                ? `<button onclick="openPrescriptionModal(${order.id})" class="px-2.5 py-1 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-[11px] cursor-pointer">
+                    🔍 Ver Receta
                   </button>`
                 : `<span class="text-[11px] text-emerald-700 font-semibold">✅ Venta Libre</span>`
             }
-            <div class="flex items-center gap-1.5">
-              <button type="button" onclick="openPosDeliveryTrackingModal('${order.codigo_orden}')" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] cursor-pointer">
-                🛵 Ver en Mapa
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${!String(order.cliente_direccion || '').includes('RETIRO') ? `
+                <select id="inbox-courier-sel-${order.id}" class="px-2 py-1 rounded-xl border border-teal-300 bg-white font-bold text-[11px] text-slate-800 max-w-[165px]">
+                  ${buildDeliveryCourierOptionsHtml()}
+                </select>
+                <button type="button" onclick="dispatchAppOrderWithDelivery(${order.id}, '${escapeBarcodeXml(order.codigo_orden)}', 'inbox-courier-sel-${order.id}')" class="px-2.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-[11px] shadow-xs cursor-pointer">
+                  🚀 Mandar y Abrir Mapa
+                </button>
+              ` : ''}
+              <button type="button" onclick="openPosDeliveryTrackingModal('${escapeBarcodeXml(order.codigo_orden)}')" class="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] cursor-pointer">
+                🗺️ Mapa
               </button>
-              ${
-                isPending || order.estado_pedido === 'EN_PREPARACION'
-                  ? `<button onclick="quickApproveOrder(${order.id})" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-[11px] cursor-pointer">
-                      ✓ Aprobar Despacho
-                    </button>`
-                  : ''
-              }
             </div>
           </div>
         </div>
@@ -2481,6 +2960,31 @@ function renderAppRequests() {
             </div>
           </div>
         </div>
+
+        <!-- Asignación de Delivery y Lanzamiento del Mapa en Tiempo Real -->
+        ${!String(tx.cliente_direccion || '').includes('RETIRO') && tx.estado_pedido !== 'RECHAZADO_RECETA' ? `
+          <div class="p-3 rounded-2xl bg-teal-50/70 border border-teal-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+              <span class="font-extrabold text-teal-900 whitespace-nowrap">🛵 Asignar Delivery:</span>
+              <select id="req-courier-sel-${tx.id}" class="flex-1 min-w-[170px] px-2.5 py-1.5 rounded-xl border border-teal-300 bg-white font-bold text-xs text-slate-800">
+                ${buildDeliveryCourierOptionsHtml()}
+              </select>
+              ${!(sysState.deliveryCouriers && sysState.deliveryCouriers.length) ? `
+                <button type="button" onclick="openPosStaffRbacModal()" class="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-extrabold text-[11px] cursor-pointer">
+                  ➕ Registrar Repartidor
+                </button>
+              ` : ''}
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="dispatchAppOrderWithDelivery(${tx.id}, '${escapeBarcodeXml(tx.codigo_orden)}', 'req-courier-sel-${tx.id}')" class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow cursor-pointer flex items-center gap-1.5">
+                <span>🚀</span> <span>Mandar Pedido y Abrir Mapa</span>
+              </button>
+              <button type="button" onclick="openPosDeliveryTrackingModal('${escapeBarcodeXml(tx.codigo_orden)}')" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs cursor-pointer">
+                🗺️ Ver Mapa
+              </button>
+            </div>
+          </div>
+        ` : ''}
 
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
           <div class="flex items-center gap-2">
@@ -2939,7 +3443,7 @@ function renderInventoryTable() {
   const kpiAlerts = document.getElementById('inv-kpi-alerts-summary');
   if (kpiAlerts) kpiAlerts.textContent = `${stockBajoCnt} Stock Bajo • ${porVencerCnt} Por Vencer`;
   const kpiExp = document.getElementById('inv-kpi-expired-summary');
-  if (kpiExp) kpiExp.textContent = `${vencidosCnt} Lotes vencidos`;
+  if (kpiExp) kpiExp.textContent = `${vencidosCnt} Vencidos`;
 
   // Populate unified category & status filter options dynamically (sin subgrupo de categorías específicas)
   const catSelect = document.getElementById('inv-category-filter');
@@ -3072,7 +3576,6 @@ function renderInventoryTable() {
             }
           </td>
           <td class="py-3 px-3">
-            <p class="font-mono text-[11px] font-bold text-slate-700 mb-1">Lote: ${p.lote}</p>
             <div>${expBadge}</div>
           </td>
           <td class="py-3 px-3 text-right font-extrabold text-slate-900 text-sm">
@@ -3111,7 +3614,7 @@ function renderInventoryTable() {
               ${(['CAJERO', 'VENDEDOR'].includes(((sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.rol_actual) || '').toUpperCase())) ? '' : `
               <button
                 onclick="openLotWriteOffModal(${p.id})"
-                title="Dar de baja lote (Merma / Rotura / Vencido)"
+                title="Dar de baja por merma, rotura o vencimiento"
                 class="w-7 h-7 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold text-xs flex items-center justify-center cursor-pointer"
               >
                 🗑️
@@ -3125,7 +3628,7 @@ function renderInventoryTable() {
               </button>
               <button
                 onclick="openEditProductModal(${p.id})"
-                title="Editar producto, precio, ubicación, lote y vencimiento"
+                title="Editar producto, precio, ubicación y vencimiento"
                 class="w-7 h-7 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs flex items-center justify-center cursor-pointer"
               >
                 ✏️
@@ -3181,7 +3684,7 @@ function openEditProductModal(productId) {
   document.getElementById('edit-prod-active').value = p.principio_activo;
   const editPresSel = document.getElementById('edit-prod-presentation');
   if (editPresSel) {
-    const presVal = (p.unidad_minima_nombre || 'Tableta').trim();
+    const presVal = (p.unidad_minima_nombre || 'Tabletas').trim();
     const hasOpt = Array.from(editPresSel.options).some((o) => o.value === presVal);
     if (!hasOpt && presVal) {
       const opt = document.createElement('option');
@@ -3189,7 +3692,7 @@ function openEditProductModal(productId) {
       opt.textContent = presVal;
       editPresSel.appendChild(opt);
     }
-    editPresSel.value = presVal || 'Tableta';
+    editPresSel.value = presVal || 'Tabletas';
   }
   document.getElementById('edit-prod-conc').value = p.concentracion || '';
   document.getElementById('edit-prod-lab').value = p.laboratorio || '';
@@ -3202,8 +3705,12 @@ function openEditProductModal(productId) {
     editUCaja.value = (p.inventario && p.inventario.unidades_por_caja) || p.unidades_por_caja || (p.unidades_por_blister * p.blisters_por_caja);
   }
   document.getElementById('edit-prod-min-stock').value = p.stock_minimo_alerta;
-  document.getElementById('edit-prod-lote').value = p.lote;
-  document.getElementById('edit-prod-expiry').value = p.fecha_vencimiento;
+  const editLoteEl = document.getElementById('edit-prod-lote');
+  if (editLoteEl) editLoteEl.value = p.lote || '';
+  const editExpVal = (p.fecha_vencimiento && !String(p.fecha_vencimiento).startsWith('209')) ? p.fecha_vencimiento : '';
+  document.getElementById('edit-prod-expiry').value = editExpVal;
+  const editBarcodeEl = document.getElementById('edit-prod-barcode');
+  if (editBarcodeEl) editBarcodeEl.value = p.codigo_barras || '';
   document.getElementById('edit-prod-rx').checked = !!p.requiere_receta;
 
   const realStockInp = document.getElementById('edit-prod-real-stock');
@@ -3215,6 +3722,7 @@ function openEditProductModal(productId) {
 
   document.getElementById('edit-product-modal').classList.remove('hidden');
   document.getElementById('edit-product-modal').classList.add('flex');
+  if (typeof refreshEditProductBarcodePreview === 'function') refreshEditProductBarcodePreview();
 }
 function _old_openEditProductModal(productId) {
   const p = sysState.products.find((prod) => prod.id === productId);
@@ -3233,8 +3741,10 @@ function _old_openEditProductModal(productId) {
     editUCaja.value = (p.inventario && p.inventario.unidades_por_caja) || p.unidades_por_caja || (p.unidades_por_blister * p.blisters_por_caja);
   }
   document.getElementById('edit-prod-min-stock').value = p.stock_minimo_alerta;
-  document.getElementById('edit-prod-lote').value = p.lote;
-  document.getElementById('edit-prod-expiry').value = p.fecha_vencimiento;
+  const editLoteEl = document.getElementById('edit-prod-lote');
+  if (editLoteEl) editLoteEl.value = p.lote || '';
+  const editExpVal = (p.fecha_vencimiento && !String(p.fecha_vencimiento).startsWith('209')) ? p.fecha_vencimiento : '';
+  document.getElementById('edit-prod-expiry').value = editExpVal;
   document.getElementById('edit-prod-rx').checked = !!p.requiere_receta;
   showModal('edit-product-modal');
 }
@@ -3248,7 +3758,7 @@ function openAdjustStockModal(productId) {
   if (!p) return;
   document.getElementById('adj-prod-id').value = p.id;
   document.getElementById('adj-prod-name').textContent = p.nombre_comercial;
-  document.getElementById('adj-prod-sub').textContent = `${p.principio_activo} • ${p.categoria} • Lote: ${p.lote}`;
+  document.getElementById('adj-prod-sub').textContent = `${p.principio_activo || p.categoria} • Anaquel: ${p.ubicacion_anaquel || 'General'}`;
   document.getElementById('adj-current-stock-badge').textContent = `${p.inventario.stock_total_unidades} unid. mínimas`;
   document.getElementById('adj-current-breakdown').textContent = `Equivalente actual: ${p.inventario.desglose_fisico.texto} (${p.inventario.cajas_disponibles} Cajas, ${p.inventario.blisters_disponibles} Blísteres)`;
   document.getElementById('adj-new-units').value = p.inventario.stock_total_unidades;
@@ -3327,6 +3837,7 @@ async function submitEditProduct(event) {
   const payload = {
     farmacia_id: sysState.authenticatedPharmacy.id,
     producto_id: prodId,
+    codigo_barras: (document.getElementById('edit-prod-barcode')?.value || '').trim(),
     nombre_comercial: document.getElementById('edit-prod-name').value.trim(),
     principio_activo: document.getElementById('edit-prod-active').value.trim(),
     unidad_minima_nombre: document.getElementById('edit-prod-presentation')?.value || 'Tableta',
@@ -3340,8 +3851,7 @@ async function submitEditProduct(event) {
     unidades_por_caja: Math.max(1, parseInt(document.getElementById('edit-prod-u-caja')?.value, 10) || 1),
     blisters_por_caja: Math.max(1, Math.floor((parseInt(document.getElementById('edit-prod-u-caja')?.value, 10) || 1) / Math.max(1, parseInt(document.getElementById('edit-prod-u-blister').value, 10) || 1))),
     stock_minimo_alerta: parseInt(document.getElementById('edit-prod-min-stock').value, 10),
-    lote: document.getElementById('edit-prod-lote').value.trim(),
-    fecha_vencimiento: document.getElementById('edit-prod-expiry').value,
+    fecha_vencimiento: document.getElementById('edit-prod-expiry').value || '2099-12-31',
     requiere_receta: document.getElementById('edit-prod-rx').checked,
     usuario: usuarioActual,
     motivo: auditReason || 'Corrección de error de digitación',
@@ -3367,6 +3877,7 @@ async function _old_submitEditProduct(event) {
   const payload = {
     farmacia_id: sysState.authenticatedPharmacy.id,
     producto_id: prodId,
+    codigo_barras: (document.getElementById('edit-prod-barcode')?.value || '').trim(),
     nombre_comercial: document.getElementById('edit-prod-name').value.trim(),
     principio_activo: document.getElementById('edit-prod-active').value.trim(),
     unidad_minima_nombre: document.getElementById('edit-prod-presentation')?.value || 'Tableta',
@@ -3379,8 +3890,7 @@ async function _old_submitEditProduct(event) {
     unidades_por_caja: Math.max(1, parseInt(document.getElementById('edit-prod-u-caja')?.value, 10) || 1),
     blisters_por_caja: Math.max(1, Math.floor((parseInt(document.getElementById('edit-prod-u-caja')?.value, 10) || 1) / Math.max(1, parseInt(document.getElementById('edit-prod-u-blister').value, 10) || 1))),
     stock_minimo_alerta: parseInt(document.getElementById('edit-prod-min-stock').value, 10),
-    lote: document.getElementById('edit-prod-lote').value.trim(),
-    fecha_vencimiento: document.getElementById('edit-prod-expiry').value,
+    fecha_vencimiento: document.getElementById('edit-prod-expiry').value || '2099-12-31',
     requiere_receta: document.getElementById('edit-prod-rx').checked,
   };
 
@@ -3470,9 +3980,9 @@ function renderExpiryTable() {
   const tbody = document.getElementById('expiry-tbody');
   if (!tbody) return;
 
-  let list = [...sysState.products].sort(
-    (a, b) => a.vencimiento.dias_para_vencer - b.vencimiento.dias_para_vencer
-  );
+  let list = [...sysState.products]
+    .filter((p) => p.vencimiento && p.vencimiento.estado_vencimiento !== 'SIN_VENCIMIENTO')
+    .sort((a, b) => a.vencimiento.dias_para_vencer - b.vencimiento.dias_para_vencer);
 
   if (sysState.expiryFilter === 'ALERTA_7_MESES') {
     list = list.filter((p) => p.vencimiento.es_menor_7_meses);
@@ -3506,8 +4016,7 @@ function renderExpiryTable() {
             <p class="font-extrabold text-slate-900">${p.nombre_comercial}</p>
             <p class="text-[11px] text-slate-500">${p.principio_activo} • Anaquel ${p.ubicacion_anaquel}</p>
           </td>
-          <td class="py-3 px-3 font-mono font-bold text-slate-800">${p.lote}</td>
-          <td class="py-3 px-3 font-mono font-bold">${v.fecha_vencimiento}</td>
+          <td class="py-3 px-3 font-mono font-bold">${v.fecha_vencimiento || 'Sin vencimiento'}</td>
           <td class="py-3 px-3 text-center font-mono font-extrabold ${v.vencido ? 'text-rose-700' : 'text-slate-800'}">
             ${v.etiqueta_vencimiento}
           </td>
@@ -3518,7 +4027,7 @@ function renderExpiryTable() {
               <button onclick="openReplenishModal(${p.id})" class="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] cursor-pointer">
                 🔄 Renovar
               </button>
-              <button onclick="openLotWriteOffModal(${p.id}, '${escapeJsQuotes(p.lote || '')}')" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] cursor-pointer">
+              <button onclick="openLotWriteOffModal(${p.id})" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] cursor-pointer">
                 🗑️ Dar de Baja
               </button>
             </div>
@@ -3974,6 +4483,10 @@ async function loadSysWhatsAppLogs(fid) {
   document.getElementById('cfg-telefono-local').value = cfg.telefono || '';
   document.getElementById('cfg-address').value = cfg.direccion || '';
   document.getElementById('cfg-sector').value = cfg.ciudad_sector || '';
+  const cfgLatEl = document.getElementById('cfg-lat');
+  const cfgLngEl = document.getElementById('cfg-lng');
+  if (cfgLatEl) cfgLatEl.value = cfg.lat_farmacia && Math.abs(Number(cfg.lat_farmacia)) > 0.01 ? Number(cfg.lat_farmacia).toFixed(6) : '';
+  if (cfgLngEl) cfgLngEl.value = cfg.lng_farmacia && Math.abs(Number(cfg.lng_farmacia)) > 0.01 ? Number(cfg.lng_farmacia).toFixed(6) : '';
   document.getElementById('cfg-bank-account').value = cfg.banco_cuenta || '';
   document.getElementById('cfg-phone').value = cfg.telefono_whatsapp || '';
   document.getElementById('cfg-wa-active').checked = cfg.wa_activo !== false;
@@ -4282,6 +4795,8 @@ async function saveCurrentPharmacyConfig(event) {
     telefono: document.getElementById('cfg-telefono-local').value.trim(),
     direccion: document.getElementById('cfg-address').value.trim(),
     ciudad_sector: document.getElementById('cfg-sector').value.trim(),
+    lat_farmacia: parseFloat(document.getElementById('cfg-lat')?.value || '0') || 0,
+    lng_farmacia: parseFloat(document.getElementById('cfg-lng')?.value || '0') || 0,
     banco_cuenta: document.getElementById('cfg-bank-account').value.trim(),
     telefono_whatsapp: document.getElementById('cfg-phone').value.trim(),
     wa_activo: document.getElementById('cfg-wa-active').checked,
@@ -4351,19 +4866,22 @@ function openReplenishModal(productId) {
   const curShelf = document.getElementById('replenish-cur-shelf');
   if (curShelf) curShelf.textContent = p.ubicacion_anaquel || 'A-01';
 
-  const curLote = document.getElementById('replenish-cur-lote');
-  if (curLote) curLote.textContent = p.lote || 'N/A';
+  const curExp = document.getElementById('replenish-cur-expiry');
+  const cleanCurExp = (p.fecha_vencimiento && !String(p.fecha_vencimiento).startsWith('209')) ? p.fecha_vencimiento : 'Sin vencimiento';
+  if (curExp) curExp.textContent = cleanCurExp;
 
   const modeSumar = document.getElementById('replenish-mode-sumar');
   if (modeSumar) modeSumar.checked = true;
 
   const presSelect = document.getElementById('replenish-presentation');
   if (presSelect) {
-    let opts = `<option value="UNIDAD">🔹 Unidades Mínimas / Sueltas (1u)</option>`;
+    let opts = `<option value="UNIDAD">🔹 ${isMerch ? (p.unidad_minima_nombre || 'Unidad') + ' (1u)' : 'Unidades Mínimas / Sueltas (1u)'}</option>`;
     if (!isMerch && p.unidades_por_blister > 1) {
       opts += `<option value="BLISTER">💊 Blísteres (${p.unidades_por_blister}u)</option>`;
     }
-    opts += `<option value="CAJA" selected>📦 Cajas Cerradas (${p.inventario.unidades_por_caja}u)</option>`;
+    if (!isMerch && (p.inventario.unidades_por_caja || 1) > 1) {
+      opts += `<option value="CAJA" selected>📦 Cajas Cerradas (${p.inventario.unidades_por_caja}u)</option>`;
+    }
     presSelect.innerHTML = opts;
   }
 
@@ -4373,13 +4891,15 @@ function openReplenishModal(productId) {
   const dirStockInp = document.getElementById('replenish-new-direct-stock');
   if (dirStockInp) dirStockInp.value = p.inventario.stock_total_unidades;
 
-  const loteInp = document.getElementById('replenish-lote');
-  if (loteInp) loteInp.value = p.lote || '';
-
+  const expWrap = document.getElementById('replenish-expiry-wrap');
   const expInp = document.getElementById('replenish-expiry');
+  if (expWrap) {
+    if (isMerch) expWrap.classList.add('hidden');
+    else expWrap.classList.remove('hidden');
+  }
   if (expInp) {
-    expInp.value =
-      p.fecha_vencimiento || (p.vencimiento && p.vencimiento.fecha_vencimiento) || '';
+    expInp.required = !isMerch;
+    expInp.value = isMerch ? '' : (cleanCurExp !== 'Sin vencimiento' ? cleanCurExp : '');
   }
 
   const newPriceInp = document.getElementById('replenish-new-price');
@@ -4439,12 +4959,12 @@ function calcReplenishPreview() {
     const lots = Array.isArray(p.lotes_activos) && p.lotes_activos.length
       ? p.lotes_activos
       : (currentStock > 0 ? [{ numero_lote: p.lote || 'ACTUAL', fecha_vencimiento: p.fecha_vencimiento || 'N/A', cantidad_disponible: currentStock }] : []);
-    if (lots.length) {
+    if (lots.length && !p.es_mercancia) {
       lotsBox.classList.remove('hidden');
-      lotsBox.innerHTML = `<p class="font-extrabold text-slate-700 uppercase text-[10px]">📦 Lotes Activos en Almacén (Orden FEFO — Sale primero el #1):</p>` +
+      lotsBox.innerHTML = `<p class="font-extrabold text-slate-700 uppercase text-[10px]">📅 Existencias por Fecha de Vencimiento (FEFO — Sale primero el #1):</p>` +
         lots.map((l, idx) => `
           <div class="flex items-center justify-between px-2 py-1 rounded-lg ${idx === 0 ? 'bg-amber-50 border border-amber-200 text-amber-950 font-bold' : 'bg-white border border-slate-200 text-slate-700'}">
-            <span>${idx === 0 ? '⏳ #1 FEFO • ' : `#${idx + 1} • `}Lote: <span class="font-mono">${escapeQuote(l.numero_lote)}</span></span>
+            <span>${idx === 0 ? '⏳ #1 Próximo a vencer' : `#${idx + 1} Existencia`}</span>
             <span>Vence: <strong>${escapeQuote(l.fecha_vencimiento)}</strong> • <strong>${l.cantidad_disponible}u</strong></span>
           </div>
         `).join('');
@@ -4483,23 +5003,20 @@ async function submitReplenishStock(event) {
   const pres = document.getElementById('replenish-presentation').value;
   const qty = parseInt(document.getElementById('replenish-quantity').value, 10) || 0;
   const directStock = parseInt(document.getElementById('replenish-new-direct-stock').value, 10);
-  const lote = document.getElementById('replenish-lote').value.trim();
-  const expiry = document.getElementById('replenish-expiry').value;
+  const isMerch = p.es_mercancia || p.unidades_por_blister <= 1;
+  const expiry = (document.getElementById('replenish-expiry')?.value || '').trim();
   const newPrice = parseFloat(document.getElementById('replenish-new-price').value);
   const newShelf = document.getElementById('replenish-new-shelf').value.trim();
   const cost = parseFloat(document.getElementById('replenish-cost').value);
   const motivo = document.getElementById('replenish-motivo').value.trim();
 
-  if (!lote) {
-    showToast('El número de lote es obligatorio.', 'error');
-    return;
-  }
-  if (!expiry) {
-    showToast('La fecha de vencimiento es obligatoria.', 'error');
+  if (!isMerch && !expiry) {
+    showToast('La fecha de vencimiento es obligatoria para medicamentos.', 'error');
     return;
   }
 
   const fid = sysState.authenticatedPharmacy ? sysState.authenticatedPharmacy.id : 1;
+  const effectiveExpiry = expiry || (isMerch ? '2099-12-31' : (p.fecha_vencimiento || '2027-12-31'));
 
   const payload = {
     farmacia_id: fid,
@@ -4508,8 +5025,8 @@ async function submitReplenishStock(event) {
     presentacion: pres,
     cantidad: qty,
     nuevo_stock_directo: isNaN(directStock) ? null : directStock,
-    lote: lote,
-    fecha_vencimiento: expiry,
+    lote: '',
+    fecha_vencimiento: effectiveExpiry,
     nuevo_precio_base: isNaN(newPrice) ? null : newPrice,
     nueva_ubicacion: newShelf || null,
     costo_compra: isNaN(cost) ? null : cost,
@@ -4551,6 +5068,7 @@ async function submitReplenishStock(event) {
 let currentNewProductType = 'MEDICAMENTO';
 
 const FRACTIONABLE_PRESENTATIONS = new Set([
+  'Tabletas',
   'Tableta',
   'Comprimido',
   'Cápsula',
@@ -4561,23 +5079,57 @@ const FRACTIONABLE_PRESENTATIONS = new Set([
   'Tableta Sublingual',
 ]);
 
+function setMerchUnitType(unitType) {
+  const val = unitType === 'Paquete' ? 'Paquete' : 'Unidad';
+  const hidden = document.getElementById('np-merch-unit-type');
+  if (hidden) hidden.value = val;
+
+  const btnU = document.getElementById('np-merch-btn-unidad');
+  const btnP = document.getElementById('np-merch-btn-paquete');
+  if (btnU) {
+    btnU.className = val === 'Unidad'
+      ? 'py-2 px-3 rounded-xl border-2 border-teal-600 bg-teal-50 text-teal-900 font-extrabold text-xs transition cursor-pointer'
+      : 'py-2 px-3 rounded-xl border-2 border-slate-200 bg-white text-slate-700 hover:border-teal-400 font-bold text-xs transition cursor-pointer';
+  }
+  if (btnP) {
+    btnP.className = val === 'Paquete'
+      ? 'py-2 px-3 rounded-xl border-2 border-teal-600 bg-teal-50 text-teal-900 font-extrabold text-xs transition cursor-pointer'
+      : 'py-2 px-3 rounded-xl border-2 border-slate-200 bg-white text-slate-700 hover:border-teal-400 font-bold text-xs transition cursor-pointer';
+  }
+
+  const priceLabel = document.getElementById('np-price-label');
+  if (priceLabel) priceLabel.textContent = `Precio por ${val} (RD$) *`;
+  const stockLabel = document.getElementById('np-stock-label');
+  if (stockLabel) stockLabel.textContent = `Stock Inicial (${val === 'Paquete' ? 'Paquetes' : 'Unidades'}) *`;
+  const badgeMode = document.getElementById('np-pack-mode-badge');
+  if (badgeMode) badgeMode.textContent = `🛍️ Mercancía — Venta por ${val}`;
+  updateNewProductLiveSummary();
+}
+
 function getSelectedNewProductPresentation() {
+  if (currentNewProductType === 'MERCANCIA') {
+    return document.getElementById('np-merch-unit-type')?.value || 'Unidad';
+  }
   const sel = document.getElementById('np-presentation');
   const customInp = document.getElementById('np-presentation-custom');
-  if (!sel) return currentNewProductType === 'MERCANCIA' ? 'Unidad / Pieza' : 'Tableta';
-  if (sel.value === 'OTRA') {
-    return (customInp?.value || '').trim() || 'Unidad';
+  if (!sel) return 'Tabletas';
+  if (sel.value === 'Otros' || sel.value === 'OTRA') {
+    return (customInp?.value || '').trim() || 'Otros';
   }
-  return sel.value || 'Tableta';
+  return sel.value || 'Tabletas';
 }
 
 function isFractionableNewProduct() {
   if (currentNewProductType === 'MERCANCIA') return false;
-  const selVal = document.getElementById('np-presentation')?.value || 'Tableta';
+  const selVal = document.getElementById('np-presentation')?.value || 'Tabletas';
   return FRACTIONABLE_PRESENTATIONS.has(selVal);
 }
 
 function onNewProductPresentationChange() {
+  if (currentNewProductType === 'MERCANCIA') {
+    setMerchUnitType(document.getElementById('np-merch-unit-type')?.value || 'Unidad');
+    return;
+  }
   const sel = document.getElementById('np-presentation');
   const customInp = document.getElementById('np-presentation-custom');
   const ublistWrap = document.getElementById('np-ublist-wrap');
@@ -4588,9 +5140,8 @@ function onNewProductPresentationChange() {
   const priceLabel = document.getElementById('np-price-label');
 
   if (customInp) {
-    if (sel?.value === 'OTRA') {
+    if (sel?.value === 'Otros' || sel?.value === 'OTRA') {
       customInp.classList.remove('hidden');
-      customInp.focus();
     } else {
       customInp.classList.add('hidden');
     }
@@ -4609,16 +5160,8 @@ function onNewProductPresentationChange() {
     ublistWrap?.classList.add('hidden');
     if (ublistInp) ublistInp.value = '1';
     if (labelUcaja) labelUcaja.textContent = 'Unid. por Caja';
-    if (ucajaInp && currentNewProductType === 'MEDICAMENTO') {
-      // Para jarabes, cremas, gotas, ampollas: caja típica = 1 envase si venía del default 100
-      if (ucajaInp.value === '100') ucajaInp.value = '1';
-    }
-    if (badgeMode) {
-      badgeMode.textContent =
-        currentNewProductType === 'MERCANCIA'
-          ? '🛍️ Mercancía (Venta por Unidad / Pieza)'
-          : `🧴 Venta por unidad / envase (${presName})`;
-    }
+    if (ucajaInp && ucajaInp.value === '100') ucajaInp.value = '1';
+    if (badgeMode) badgeMode.textContent = `🧴 Venta por unidad / envase (${presName})`;
   }
 
   if (priceLabel) {
@@ -4632,7 +5175,8 @@ function onNewProductPresentationChange() {
 function updateNewProductLiveSummary() {
   const summaryEl = document.getElementById('np-live-summary');
   const warnEl = document.getElementById('np-expiry-warning');
-  const expiryVal = document.getElementById('np-expiry')?.value || '';
+  const isMerch = currentNewProductType === 'MERCANCIA';
+  const expiryVal = isMerch ? '' : (document.getElementById('np-expiry')?.value || '');
 
   if (warnEl) {
     if (expiryVal) {
@@ -4642,15 +5186,15 @@ function updateNewProductLiveSummary() {
       const diffDays = Math.round((exp - today) / (1000 * 60 * 60 * 24));
       if (diffDays <= 0) {
         warnEl.textContent = '⚠️ Atención: esta fecha de vencimiento ya está vencida o vence hoy.';
-        warnEl.className = 'sm:col-span-3 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-rose-100 text-rose-800 border border-rose-300';
+        warnEl.className = 'sm:col-span-2 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-rose-100 text-rose-800 border border-rose-300';
       } else if (diffDays <= 90) {
-        warnEl.textContent = `⏳ Aviso: este lote vence en ${diffDays} días (próximo a vencer).`;
-        warnEl.className = 'sm:col-span-3 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300';
+        warnEl.textContent = `⏳ Aviso: este medicamento vence en ${diffDays} días (próximo a vencer).`;
+        warnEl.className = 'sm:col-span-2 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300';
       } else {
-        warnEl.className = 'hidden sm:col-span-3';
+        warnEl.className = 'hidden sm:col-span-2';
       }
     } else {
-      warnEl.className = 'hidden sm:col-span-3';
+      warnEl.className = 'hidden sm:col-span-2';
     }
   }
 
@@ -4658,15 +5202,18 @@ function updateNewProductLiveSummary() {
   const presName = getSelectedNewProductPresentation();
   const fractionable = isFractionableNewProduct();
   const uBlister = fractionable ? Math.max(1, parseInt(document.getElementById('np-u-blister')?.value, 10) || 1) : 1;
-  const unitsPerBox = Math.max(1, parseInt(document.getElementById('np-u-caja')?.value, 10) || 1);
+  const unitsPerBox = isMerch ? 1 : Math.max(1, parseInt(document.getElementById('np-u-caja')?.value, 10) || 1);
   const stockRaw = Math.max(0, parseInt(document.getElementById('np-stock-init')?.value, 10) || 0);
-  const stockMode = document.getElementById('np-stock-unit-mode')?.value || 'UNIDADES';
+  const stockMode = isMerch ? 'UNIDADES' : (document.getElementById('np-stock-unit-mode')?.value || 'UNIDADES');
   const totalUnits = stockMode === 'CAJAS' ? stockRaw * unitsPerBox : stockRaw;
   const price = parseFloat(document.getElementById('np-price')?.value) || 0;
   const cost = parseFloat(document.getElementById('np-cost')?.value) || 0;
 
   let parts = [];
-  if (fractionable) {
+  if (isMerch) {
+    parts.push(`🛍️ Stock: <strong>${totalUnits}</strong> ${presName}(s)`);
+    if (price > 0) parts.push(`Precio: <strong>RD$ ${price.toFixed(2)} / ${presName}</strong>`);
+  } else if (fractionable) {
     const boxes = Math.floor(totalUnits / unitsPerBox);
     const blisters = Math.floor(totalUnits / uBlister);
     const exactBlistersPerBox = unitsPerBox % uBlister === 0 ? `${unitsPerBox / uBlister} blíst. de ${uBlister}` : `blíster de ${uBlister}`;
@@ -4724,78 +5271,113 @@ function setNewProductType(type) {
   currentNewProductType = type === 'MERCANCIA' ? 'MERCANCIA' : 'MEDICAMENTO';
   const tabMerch = document.getElementById('np-tab-merch');
   const tabMed = document.getElementById('np-tab-med');
-  const rxWrap = document.getElementById('np-rx-wrap');
-  const labelActive = document.getElementById('np-label-active');
+  const nameGrid = document.getElementById('np-name-active-grid');
+  const labelName = document.getElementById('np-label-name');
+  const activeWrap = document.getElementById('np-active-wrap');
   const activeInp = document.getElementById('np-active');
   const nameInp = document.getElementById('np-name');
+  const merchUnitRow = document.getElementById('np-merch-unit-row');
+  const medPresRow = document.getElementById('np-med-pres-row');
+  const locExpRow = document.getElementById('np-loc-exp-row');
+  const shelfLabel = document.getElementById('np-label-shelf');
+  const shelfInp = document.getElementById('np-shelf');
+  const expWrap = document.getElementById('np-expiry-wrap');
+  const expInp = document.getElementById('np-expiry');
+  const packGrid = document.getElementById('np-pack-grid');
+  const ublistWrap = document.getElementById('np-ublist-wrap');
+  const ucajaWrap = document.getElementById('np-ucaja-wrap');
+  const stockModeWrap = document.getElementById('np-stock-mode-wrap');
+  const rxWrap = document.getElementById('np-rx-wrap');
+  const stockLabel = document.getElementById('np-stock-label');
+  const stockInitInp = document.getElementById('np-stock-init');
   const categoryInp = document.getElementById('np-category');
-  const presSel = document.getElementById('np-presentation');
-  const ucajaInp = document.getElementById('np-u-caja');
 
   if (currentNewProductType === 'MERCANCIA') {
     if (tabMerch)
-      tabMerch.className =
-        'py-2 px-3 rounded-xl font-extrabold transition bg-white text-teal-900 shadow-xs flex items-center justify-center gap-1.5';
+      tabMerch.className = 'py-2 px-3 rounded-xl font-extrabold transition bg-white text-teal-900 shadow-xs flex items-center justify-center gap-1.5';
     if (tabMed)
-      tabMed.className =
-        'py-2 px-3 rounded-xl font-bold transition text-slate-600 hover:text-slate-900 flex items-center justify-center gap-1.5';
+      tabMed.className = 'py-2 px-3 rounded-xl font-bold transition text-slate-600 hover:text-slate-900 flex items-center justify-center gap-1.5';
+
+    if (nameGrid) nameGrid.className = 'grid grid-cols-1 gap-3';
+    if (labelName) labelName.textContent = 'Nombre de la Mercancía *';
+    if (nameInp) nameInp.placeholder = 'Ej. Desodorante Rexona, Lima de Uñas, Pañales...';
+    activeWrap?.classList.add('hidden');
+    if (activeInp) activeInp.required = false;
+
+    merchUnitRow?.classList.remove('hidden');
+    medPresRow?.classList.add('hidden');
+
+    if (locExpRow) locExpRow.className = 'grid grid-cols-1 gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200';
+    if (shelfLabel) shelfLabel.textContent = '📍 Ubicación / Anaquel (opcional)';
+    if (shelfInp) {
+      shelfInp.required = false;
+      shelfInp.placeholder = 'Ej. Mostrador, Pasillo 1 (opcional)';
+    }
+    expWrap?.classList.add('hidden');
+    if (expInp) expInp.required = false;
+
+    if (packGrid) packGrid.className = 'grid grid-cols-2 gap-2';
+    ublistWrap?.classList.add('hidden');
+    ucajaWrap?.classList.add('hidden');
+    stockModeWrap?.classList.add('hidden');
     rxWrap?.classList.add('hidden');
-    if (labelActive) labelActive.textContent = 'Marca / Fabricante (opcional)';
-    if (activeInp) {
-      activeInp.required = false;
-      activeInp.placeholder = 'Ej. Unilever, Colgate, Dove, Trim';
-    }
-    if (nameInp) nameInp.placeholder = 'Ej. Desodorante Rexona Clinical 50g / Alcohol 70%';
-    if (presSel && FRACTIONABLE_PRESENTATIONS.has(presSel.value)) {
-      presSel.value = 'Unidad / Pieza';
-    }
-    if (ucajaInp && ucajaInp.value === '100') ucajaInp.value = '12';
+    if (stockInitInp && stockInitInp.value === '100') stockInitInp.value = '10';
     if (categoryInp && (!categoryInp.value || categoryInp.value === 'Medicamentos')) {
-      categoryInp.value = 'Cuidado Personal';
+      categoryInp.value = 'Mercancías';
     }
+    setMerchUnitType(document.getElementById('np-merch-unit-type')?.value || 'Unidad');
   } else {
     if (tabMed)
-      tabMed.className =
-        'py-2 px-3 rounded-xl font-extrabold transition bg-white text-teal-900 shadow-xs flex items-center justify-center gap-1.5';
+      tabMed.className = 'py-2 px-3 rounded-xl font-extrabold transition bg-white text-teal-900 shadow-xs flex items-center justify-center gap-1.5';
     if (tabMerch)
-      tabMerch.className =
-        'py-2 px-3 rounded-xl font-bold transition text-slate-600 hover:text-slate-900 flex items-center justify-center gap-1.5';
-    rxWrap?.classList.remove('hidden');
-    if (labelActive) labelActive.textContent = 'Principio Activo *';
-    if (activeInp) {
-      activeInp.required = true;
-      activeInp.placeholder = 'Ej. Acetaminofén, Amoxicilina, Losartán';
-    }
+      tabMerch.className = 'py-2 px-3 rounded-xl font-bold transition text-slate-600 hover:text-slate-900 flex items-center justify-center gap-1.5';
+
+    if (nameGrid) nameGrid.className = 'grid grid-cols-1 sm:grid-cols-2 gap-3';
+    if (labelName) labelName.textContent = 'Nombre del Medicamento *';
     if (nameInp) nameInp.placeholder = 'Ej. Acetaminofén Genfar / Amoxil / Ventolin';
-    if (presSel && presSel.value === 'Unidad / Pieza') {
-      presSel.value = 'Tableta';
+    activeWrap?.classList.remove('hidden');
+    if (activeInp) activeInp.required = true;
+
+    merchUnitRow?.classList.add('hidden');
+    medPresRow?.classList.remove('hidden');
+
+    if (locExpRow) locExpRow.className = 'grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200';
+    if (shelfLabel) shelfLabel.textContent = '📍 Ubicación / Anaquel *';
+    if (shelfInp) {
+      shelfInp.required = true;
+      shelfInp.placeholder = 'Ej. Anaquel A-1, Nevera';
     }
-    if (ucajaInp && ucajaInp.value === '12') ucajaInp.value = '100';
-    if (categoryInp && ['Cuidado Personal', 'Limas y Manicura'].includes(categoryInp.value)) {
+    expWrap?.classList.remove('hidden');
+    if (expInp) expInp.required = true;
+
+    if (packGrid) packGrid.className = 'grid grid-cols-2 sm:grid-cols-4 gap-2';
+    ucajaWrap?.classList.remove('hidden');
+    stockModeWrap?.classList.remove('hidden');
+    rxWrap?.classList.remove('hidden');
+    if (stockLabel) stockLabel.textContent = 'Stock Inicial *';
+    if (stockInitInp && stockInitInp.value === '10') stockInitInp.value = '100';
+    if (categoryInp && ['Cuidado Personal', 'Limas y Manicura', 'Mercancías'].includes(categoryInp.value)) {
       categoryInp.value = 'Analgésicos y Antipiréticos';
     }
+    onNewProductPresentationChange();
   }
-
-  onNewProductPresentationChange();
 }
 
 function generateRandomBarcode() {
-  let code = '746';
-  for (let i = 0; i < 9; i++) {
-    code += Math.floor(Math.random() * 10);
-  }
-  let sum = 0;
-  for (let i = 0; i < 12; i++) {
-    sum += parseInt(code[i], 10) * (i % 2 === 0 ? 1 : 3);
-  }
-  const check = (10 - (sum % 10)) % 10;
-  code += check;
+  const code = typeof generateUniqueEan13Code === 'function' ? generateUniqueEan13Code() : (() => {
+    let c = '746';
+    for (let i = 0; i < 9; i++) c += Math.floor(Math.random() * 10);
+    let s = 0;
+    for (let i = 0; i < 12; i++) s += parseInt(c[i], 10) * (i % 2 === 0 ? 1 : 3);
+    return c + ((10 - (s % 10)) % 10);
+  })();
   const barcodeInp = document.getElementById('np-barcode');
   if (barcodeInp) barcodeInp.value = code;
+  if (typeof refreshNewProductBarcodePreview === 'function') refreshNewProductBarcodePreview();
+  return code;
 }
 
 function openNewProductModal() {
-  // Limpiar campos del registro anterior para evitar sobrescribir por error el producto previo
   const form = document.getElementById('new-product-form');
   if (form) form.reset();
 
@@ -4806,11 +5388,6 @@ function openNewProductModal() {
     const d = new Date();
     d.setMonth(d.getMonth() + 18);
     expiryInp.value = d.toISOString().slice(0, 10);
-  }
-
-  const loteInp = document.getElementById('np-lote');
-  if (loteInp) {
-    loteInp.value = 'LOT-' + new Date().getFullYear() + '-M' + Math.floor(100 + Math.random() * 900);
   }
 
   const ublistInit = document.getElementById('np-u-blister');
@@ -4824,7 +5401,9 @@ function openNewProductModal() {
   const stockModeSel = document.getElementById('np-stock-unit-mode');
   if (stockModeSel) stockModeSel.value = 'UNIDADES';
   const presSel = document.getElementById('np-presentation');
-  if (presSel) presSel.value = 'Tableta';
+  if (presSel) presSel.value = 'Tabletas';
+  const merchUnit = document.getElementById('np-merch-unit-type');
+  if (merchUnit) merchUnit.value = 'Unidad';
   const customPres = document.getElementById('np-presentation-custom');
   if (customPres) {
     customPres.value = '';
@@ -4835,6 +5414,7 @@ function openNewProductModal() {
 
   populateNewProductShelvesDatalist();
   setNewProductType('MEDICAMENTO');
+  if (typeof refreshNewProductBarcodePreview === 'function') refreshNewProductBarcodePreview();
   showModal('new-product-modal');
   setTimeout(() => document.getElementById('np-name')?.focus(), 80);
 }
@@ -4850,11 +5430,11 @@ async function submitNewProduct(event) {
   const fractionable = isFractionableNewProduct();
 
   const presentation = getSelectedNewProductPresentation();
-  const uBlister = fractionable ? Math.max(1, parseInt(document.getElementById('np-u-blister')?.value, 10) || 1) : 1;
-  const uCaja = Math.max(1, parseInt(document.getElementById('np-u-caja')?.value, 10) || 1);
+  const uBlister = isMerch ? 1 : (fractionable ? Math.max(1, parseInt(document.getElementById('np-u-blister')?.value, 10) || 1) : 1);
+  const uCaja = isMerch ? 1 : Math.max(1, parseInt(document.getElementById('np-u-caja')?.value, 10) || 1);
   const bCaja = Math.max(1, Math.floor(uCaja / uBlister));
   const stockRaw = Math.max(0, parseInt(document.getElementById('np-stock-init')?.value, 10) || 0);
-  const stockMode = document.getElementById('np-stock-unit-mode')?.value || 'UNIDADES';
+  const stockMode = isMerch ? 'UNIDADES' : (document.getElementById('np-stock-unit-mode')?.value || 'UNIDADES');
   const stockInit = stockMode === 'CAJAS' ? stockRaw * uCaja : stockRaw;
 
   const price = parseFloat(document.getElementById('np-price')?.value) || 0;
@@ -4869,39 +5449,37 @@ async function submitNewProduct(event) {
 
   const cat = (document.getElementById('np-category')?.value || '').trim();
   const name = (document.getElementById('np-name')?.value || '').trim();
-  const active = (document.getElementById('np-active')?.value || '').trim();
-  const conc = (document.getElementById('np-conc')?.value || '').trim();
+  const active = isMerch ? '' : (document.getElementById('np-active')?.value || '').trim();
+  const conc = isMerch ? '' : (document.getElementById('np-conc')?.value || '').trim();
   const lab = (document.getElementById('np-lab')?.value || '').trim();
   const shelf = (document.getElementById('np-shelf')?.value || '').trim();
-  const lote = (document.getElementById('np-lote')?.value || '').trim();
-  const expiry = document.getElementById('np-expiry')?.value || '';
+  const expiry = isMerch ? '2099-12-31' : (document.getElementById('np-expiry')?.value || '');
   const minStock = parseInt(document.getElementById('np-min-stock')?.value, 10) || 5;
   const rx = !isMerch && !!document.getElementById('np-rx')?.checked;
 
-  if (!name || !shelf || !lote || !expiry || price <= 0) {
-    showToast('Por favor complete nombre, ubicación, lote, vencimiento y precio (*).', 'error');
+  if (!name || price <= 0) {
+    showToast('Por favor complete el nombre y el precio (*).', 'error');
     return;
   }
-  if (!isMerch && !active) {
-    showToast('Por favor indique el Principio Activo del medicamento.', 'error');
-    document.getElementById('np-active')?.focus();
+  if (!isMerch && (!active || !shelf || !expiry)) {
+    showToast('Por favor complete principio activo, ubicación y fecha de vencimiento (*).', 'error');
     return;
   }
 
   const payload = {
     farmacia_id: fid,
     codigo_barras: barcode,
-    categoria: cat || (isMerch ? 'Cuidado Personal' : 'Medicamentos'),
+    categoria: cat || (isMerch ? 'Mercancías' : 'Medicamentos'),
     nombre_comercial: name,
-    principio_activo: active || name,
+    principio_activo: isMerch ? 'N/A' : active,
     concentracion: conc,
     laboratorio: lab || 'Estándar',
     unidad_minima_nombre: presentation,
-    ubicacion_anaquel: shelf,
+    ubicacion_anaquel: shelf || 'Mostrador',
     sintomas_tags: isMerch
       ? `${cat || 'mercancia'},${name},${presentation},mercancia`
       : `${cat || 'medicamento'},${active},${presentation},medicamento`,
-    lote: lote,
+    lote: '',
     fecha_vencimiento: expiry,
     unidades_por_blister: uBlister,
     blisters_por_caja: bCaja,
@@ -4935,6 +5513,8 @@ async function submitNewProduct(event) {
     showToast('Error de conexión al registrar producto.', 'error');
   }
 }
+
+window.setMerchUnitType = setMerchUnitType;
 
 window.onNewProductPresentationChange = onNewProductPresentationChange;
 window.updateNewProductLiveSummary = updateNewProductLiveSummary;
@@ -10926,10 +11506,10 @@ function processGlobalBarcodeScanned(barcode) {
     return;
   }
 
-  // Validar si el lote está vencido
+  // Validar si el producto está vencido por fecha de vencimiento
   if (p.vencimiento && p.vencimiento.vencido) {
     playPosScanBeep(true);
-    showToast(`⛔ BLOQUEO SANITARIO: El lote ${p.lote} de '${p.nombre_comercial}' está VENCIDO.`, 'error');
+    showToast(`⛔ BLOQUEO SANITARIO: '${p.nombre_comercial}' está VENCIDO (${p.fecha_vencimiento}).`, 'error');
     return;
   }
 
@@ -11392,17 +11972,159 @@ async function sendChronic5dWhatsApp(patientId) {
 // ----------------- MONITOR DE DELIVERY POS -----------------
 let posDeliveryLeafletMap = null;
 let posDeliveryCourierMarker = null;
+let posDeliveryRouteLayer = null;
 let posDeliveryInterval = null;
-let activePosDeliveryOrderCode = 'ORD-DAV-202610-88';
+let activePosDeliveryOrderCode = null;
 
-async function openPosDeliveryTrackingModal(codigoOrden) {
-  const code = codigoOrden || activePosDeliveryOrderCode;
-  activePosDeliveryOrderCode = code;
+function capturePharmacyConfigGPS() {
+  if (!navigator.geolocation) {
+    showToast('Este navegador no soporta GPS. Usa "Ubicar por Dirección".', 'error');
+    return;
+  }
+  showToast('📡 Obteniendo ubicación GPS exacta de tu farmacia...', 'info');
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const latEl = document.getElementById('cfg-lat');
+      const lngEl = document.getElementById('cfg-lng');
+      if (latEl) latEl.value = pos.coords.latitude.toFixed(6);
+      if (lngEl) lngEl.value = pos.coords.longitude.toFixed(6);
+      showToast('✅ Ubicación GPS de tu farmacia capturada. Pulsa "Guardar Configuración".', 'success');
+    },
+    () => showToast('No se pudo leer el GPS. Permite el acceso o usa "Ubicar por Dirección".', 'error'),
+    { enableHighAccuracy: true, timeout: 8000 }
+  );
+}
 
+async function geocodePharmacyConfigAddress() {
+  const dir = (document.getElementById('cfg-address')?.value || '').trim();
+  const sec = (document.getElementById('cfg-sector')?.value || '').trim();
+  const q = [dir, sec, 'República Dominicana'].filter(Boolean).join(', ');
+  if (!dir && !sec) {
+    showToast('Escribe primero la dirección y el sector de la farmacia.', 'error');
+    return;
+  }
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=do&q=${encodeURIComponent(q)}`);
+    const arr = await res.json();
+    if (Array.isArray(arr) && arr.length > 0) {
+      const latEl = document.getElementById('cfg-lat');
+      const lngEl = document.getElementById('cfg-lng');
+      if (latEl) latEl.value = parseFloat(arr[0].lat).toFixed(6);
+      if (lngEl) lngEl.value = parseFloat(arr[0].lon).toFixed(6);
+      showToast('✅ Coordenadas encontradas para la dirección de tu farmacia. Pulsa "Guardar Configuración".', 'success');
+    } else {
+      showToast('No se encontraron coordenadas para esa dirección. Intenta con el sector o usa GPS actual.', 'error');
+    }
+  } catch (e) {
+    showToast('No se pudo consultar el mapa en este momento.', 'error');
+  }
+}
+
+async function fetchOsrmRoadRoute(points) {
+  // points: [{lat, lng}, ...] -> devuelve { latlngs, distanceKm, durationMin } o null si falla
+  try {
+    const cleanPts = (points || []).filter((p) => p && isFinite(p.lat) && isFinite(p.lng));
+    if (cleanPts.length < 2) return null;
+    const coordStr = cleanPts.map((p) => `${p.lng},${p.lat}`).join(';');
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`;
+    const res = await fetch(url);
+    const json = await res.json();
+    if (json && json.code === 'Ok' && json.routes && json.routes[0] && json.routes[0].geometry) {
+      const coords = json.routes[0].geometry.coordinates || [];
+      return {
+        latlngs: coords.map((c) => [c[1], c[0]]),
+        distanceKm: Math.round((json.routes[0].distance / 1000) * 100) / 100,
+        durationMin: Math.max(1, Math.round(json.routes[0].duration / 60)),
+      };
+    }
+  } catch (e) {}
+  return null;
+}
+
+function showPosDeliveryEmptyState(couriersCount = 0) {
+  activePosDeliveryOrderCode = null;
+  if (posDeliveryInterval) {
+    clearInterval(posDeliveryInterval);
+    posDeliveryInterval = null;
+  }
+  document.getElementById('pos-delivery-empty-state')?.classList.remove('hidden');
+  document.getElementById('pos-delivery-active-view')?.classList.add('hidden');
+  const orderEl = document.getElementById('pos-delivery-modal-order');
+  const badgeEl = document.getElementById('pos-delivery-modal-status-badge');
+  const noteEl = document.getElementById('pos-delivery-empty-couriers-note');
+  if (orderEl) orderEl.textContent = 'Sin pedidos activos';
+  if (badgeEl) {
+    badgeEl.textContent = 'SIN PEDIDOS';
+    badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-black bg-slate-600 text-white uppercase';
+  }
+  if (noteEl) {
+    noteEl.textContent = couriersCount > 0
+      ? `✅ Tienes ${couriersCount} repartidor(es) delivery registrado(s) listo(s) con GPS en la App.`
+      : 'ℹ️ No tienes ningún delivery registrado todavía (0). Tu repartidor debe registrarse en la App de clientes ("🛵 Panel Repartidor → Registrarme como Delivery") para activar el rastreo por GPS de su celular.';
+  }
+}
+
+async function openPosDeliveryTrackingModal(codigoOrden = null) {
   const modal = document.getElementById('pos-delivery-tracking-modal');
   if (modal) modal.classList.remove('hidden');
 
-  await refreshPosDeliveryTrackingData(code);
+  const f = sysState.authenticatedPharmacy || { id: 1 };
+  const farmaciaId = Number(f.id || 1);
+
+  try {
+    const [ordersRes, couriersRes] = await Promise.all([
+      fetch(`/api/delivery/pedidos-pendientes?farmacia_id=${farmaciaId}&estado=TODOS`),
+      fetch(`/api/delivery/repartidores?farmacia_id=${farmaciaId}`).catch(() => null),
+    ]);
+    const ordersJson = await ordersRes.json();
+    const realOrders = (ordersJson && ordersJson.ok && Array.isArray(ordersJson.pedidos)) ? ordersJson.pedidos : [];
+
+    let couriersCount = 0;
+    if (couriersRes) {
+      try {
+        const cJson = await couriersRes.json();
+        const reps = (cJson && cJson.ok && Array.isArray(cJson.repartidores)) ? cJson.repartidores : [];
+        sysState.deliveryCouriers = reps;
+        couriersCount = reps.length;
+      } catch (e) {}
+    }
+
+    if (!realOrders.length) {
+      showPosDeliveryEmptyState(couriersCount);
+      return;
+    }
+
+    const sel = document.getElementById('pos-delivery-order-select');
+    if (sel) {
+      sel.innerHTML = realOrders.map((o) => {
+        const stLabel = o.estado_delivery === 'EN_CAMINO' ? '🛵 En Camino' : (o.estado_delivery === 'ENTREGADO' ? '✅ Entregado' : '📦 En Farmacia');
+        return `<option value="${escapeBarcodeXml(o.codigo_orden)}">#${escapeBarcodeXml(o.codigo_orden)} — ${escapeBarcodeXml(o.cliente_nombre || 'Cliente')} (${stLabel})</option>`;
+      }).join('');
+    }
+
+    const preferred =
+      (codigoOrden && realOrders.find((o) => o.codigo_orden === codigoOrden)) ||
+      realOrders.find((o) => o.estado_delivery === 'EN_CAMINO') ||
+      realOrders.find((o) => o.estado_delivery !== 'ENTREGADO') ||
+      realOrders[0];
+
+    activePosDeliveryOrderCode = preferred.codigo_orden;
+    if (sel) sel.value = activePosDeliveryOrderCode;
+
+    document.getElementById('pos-delivery-empty-state')?.classList.add('hidden');
+    document.getElementById('pos-delivery-active-view')?.classList.remove('hidden');
+
+    await refreshPosDeliveryTrackingData(activePosDeliveryOrderCode);
+  } catch (err) {
+    showPosDeliveryEmptyState(0);
+    showToast('Error al consultar pedidos de delivery: ' + err.message, 'error');
+  }
+}
+
+function onPosDeliveryOrderSelectChange(orderCode) {
+  if (!orderCode) return;
+  activePosDeliveryOrderCode = orderCode;
+  refreshPosDeliveryTrackingData(orderCode);
 }
 
 function closePosDeliveryTrackingModal() {
@@ -11417,24 +12139,32 @@ function closePosDeliveryTrackingModal() {
 async function refreshPosDeliveryTrackingData(codigoOrden) {
   const f = sysState.authenticatedPharmacy || { id: 1 };
   const farmaciaId = Number(f.id || 1);
+  if (!codigoOrden) {
+    showPosDeliveryEmptyState(0);
+    return;
+  }
 
   try {
-    const trackUrl = codigoOrden
-      ? `/api/delivery/tracking?farmacia_id=${farmaciaId}&codigo_orden=${encodeURIComponent(codigoOrden)}`
-      : `/api/delivery/tracking?farmacia_id=${farmaciaId}`;
+    const trackUrl = `/api/delivery/tracking?farmacia_id=${farmaciaId}&codigo_orden=${encodeURIComponent(codigoOrden)}`;
     const res = await fetch(trackUrl);
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'No se encontró la orden de delivery');
+    if (!data.ok) {
+      showPosDeliveryEmptyState(0);
+      return;
+    }
+
+    document.getElementById('pos-delivery-empty-state')?.classList.add('hidden');
+    document.getElementById('pos-delivery-active-view')?.classList.remove('hidden');
 
     renderPosDeliveryTrackingUI(data);
-    initPosDeliveryLeafletMap(data);
-
+    await initPosDeliveryLeafletMap(data);
     populatePosCourierAssignSelect(data);
+
     if (posDeliveryInterval) clearInterval(posDeliveryInterval);
-    const fidLive = sysState.authenticatedPharmacy ? sysState.authenticatedPharmacy.id : 1;
     posDeliveryInterval = setInterval(async () => {
+      if (!activePosDeliveryOrderCode) return;
       try {
-        const liveRes = await fetch(`/api/delivery/tracking?farmacia_id=${fidLive}&codigo_orden=${encodeURIComponent(data.codigo_orden)}`);
+        const liveRes = await fetch(`/api/delivery/tracking?farmacia_id=${farmaciaId}&codigo_orden=${encodeURIComponent(activePosDeliveryOrderCode)}`);
         const liveData = await liveRes.json();
         if (liveData && liveData.ok) {
           renderPosDeliveryTrackingUI(liveData);
@@ -11444,7 +12174,7 @@ async function refreshPosDeliveryTrackingData(codigoOrden) {
           }
         }
       } catch (e) {}
-    }, 3500);
+    }, 4000);
   } catch (err) {
     showToast('Error al consultar delivery: ' + err.message, 'error');
   }
@@ -11455,6 +12185,7 @@ function renderPosDeliveryTrackingUI(data) {
   const badgeEl = document.getElementById('pos-delivery-modal-status-badge');
   const clientEl = document.getElementById('pos-delivery-modal-client');
   const addrEl = document.getElementById('pos-delivery-modal-address');
+  const coordsEl = document.getElementById('pos-delivery-modal-coords');
   const phoneEl = document.getElementById('pos-delivery-modal-phone');
   const courierNameEl = document.getElementById('pos-delivery-modal-courier-name');
   const courierVehEl = document.getElementById('pos-delivery-modal-courier-vehicle');
@@ -11462,35 +12193,46 @@ function renderPosDeliveryTrackingUI(data) {
   const etaEl = document.getElementById('pos-delivery-modal-eta');
   const selectEl = document.getElementById('pos-delivery-status-select');
 
+  const st = data.estado_delivery || 'LISTO_PARA_ENTREGA';
   if (orderEl) orderEl.textContent = data.codigo_orden;
   if (badgeEl) {
-    badgeEl.textContent = data.estado_delivery || 'EN_CAMINO';
-    if (data.estado_delivery === 'ENTREGADO') {
+    badgeEl.textContent = st === 'EN_CAMINO' ? '🛵 EN CAMINO' : (st === 'ENTREGADO' ? '✅ ENTREGADO' : '📦 EN FARMACIA');
+    if (st === 'ENTREGADO') {
       badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-400 text-slate-950 uppercase';
-    } else {
+    } else if (st === 'EN_CAMINO') {
       badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-950 uppercase animate-pulse';
+    } else {
+      badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10px] font-black bg-sky-400 text-slate-950 uppercase';
     }
   }
-  if (clientEl) clientEl.textContent = data.cliente_nombre || 'Cliente General';
+  if (clientEl) clientEl.textContent = data.cliente_nombre || 'Cliente';
   if (addrEl) addrEl.textContent = data.cliente_direccion || 'Dirección no registrada';
-  if (phoneEl) phoneEl.textContent = '📞 ' + (data.cliente_telefono || 'N/A');
+  const dst = data.puntos && data.puntos.destino;
+  if (coordsEl && dst) coordsEl.textContent = `GPS: ${Number(dst.lat).toFixed(5)}, ${Number(dst.lng).toFixed(5)}`;
+  if (phoneEl) phoneEl.textContent = data.cliente_telefono ? `📞 ${data.cliente_telefono}` : '';
 
   if (data.repartidor) {
-    if (courierNameEl) courierNameEl.textContent = data.repartidor.nombre || 'Motorizado';
-    if (courierVehEl) courierVehEl.textContent = data.repartidor.vehiculo || 'Motocicleta';
-    if (courierPhoneEl) courierPhoneEl.textContent = '📞 ' + (data.repartidor.telefono || 'N/A');
+    if (courierNameEl) courierNameEl.textContent = data.repartidor.nombre || 'Por asignar';
+    if (courierVehEl) courierVehEl.textContent = data.repartidor.vehiculo || 'Delivery Farmacia';
+    if (courierPhoneEl) courierPhoneEl.textContent = data.repartidor.telefono ? `📞 ${data.repartidor.telefono}` : '';
   }
 
-  const eta = data.puntos?.repartidor_actual?.eta_minutos || 8;
-  if (etaEl) etaEl.textContent = data.estado_delivery === 'ENTREGADO' ? '¡Entregado!' : `~${eta} minutos`;
-  if (selectEl) selectEl.value = data.estado_delivery || 'EN_CAMINO';
+  const eta = data.puntos?.repartidor_actual?.eta_minutos ?? data.eta_minutos ?? 0;
+  const dist = data.puntos?.repartidor_actual?.distancia_km ?? data.distancia_km ?? 0;
+  if (etaEl) {
+    etaEl.textContent = st === 'ENTREGADO'
+      ? '¡Pedido Entregado!'
+      : (dist > 0 ? `${dist.toFixed(1)} km • ~${eta} min` : `~${eta || 5} min`);
+  }
+  if (selectEl) {
+    selectEl.value = (st === 'PREPARANDO') ? 'LISTO_PARA_ENTREGA' : st;
+  }
 
-  // Stepper
   const stepperContainer = document.getElementById('pos-delivery-stepper-container');
   if (stepperContainer && Array.isArray(data.stepper)) {
-    stepperContainer.innerHTML = data.stepper.map(s => {
-      let bg = s.completado ? 'bg-emerald-500 text-white' : (s.activo ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-500 animate-pulse' : 'bg-slate-200 text-slate-500');
-      let icon = s.completado ? '✓' : (s.activo ? '🛵' : s.paso);
+    stepperContainer.innerHTML = data.stepper.map((s) => {
+      const bg = s.completado ? 'bg-emerald-500 text-white' : (s.activo ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-500 animate-pulse' : 'bg-slate-200 text-slate-500');
+      const icon = s.completado ? '✓' : (s.activo ? '🛵' : s.paso);
       return `
         <div class="p-2.5 rounded-xl border border-slate-200 text-center ${s.activo ? 'bg-amber-50/60' : 'bg-white'}">
           <div class="w-6 h-6 rounded-full mx-auto flex items-center justify-center text-xs font-black mb-1 ${bg}">
@@ -11504,64 +12246,91 @@ function renderPosDeliveryTrackingUI(data) {
   }
 }
 
-function initPosDeliveryLeafletMap(data) {
+async function initPosDeliveryLeafletMap(data) {
   if (typeof L === 'undefined') return;
   const container = document.getElementById('pos-delivery-leaflet-map');
-  if (!container) return;
+  if (!container || !data || !data.puntos) return;
 
-  const farmaciaPt = data.puntos?.origen || { lat: 18.4746, lng: -69.9328 };
-  const pacientePt = data.puntos?.destino || { lat: 18.4835, lng: -69.9405 };
-  const repPt = data.puntos?.repartidor_actual || { lat: 18.4791, lng: -69.9368 };
+  const farmaciaPt = data.puntos.origen;
+  const pacientePt = data.puntos.destino;
+  const repPt = data.puntos.repartidor_actual || farmaciaPt;
 
   if (!posDeliveryLeafletMap) {
-    posDeliveryLeafletMap = L.map('pos-delivery-leaflet-map').setView([repPt.lat, repPt.lng], 15);
+    posDeliveryLeafletMap = L.map('pos-delivery-leaflet-map').setView([pacientePt.lat, pacientePt.lng], 15);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '© OpenStreetMap FarmaSys'
+      attribution: '© OpenStreetMap'
     }).addTo(posDeliveryLeafletMap);
-  } else {
-    posDeliveryLeafletMap.invalidateSize();
   }
+  setTimeout(() => posDeliveryLeafletMap && posDeliveryLeafletMap.invalidateSize(), 120);
 
-  // Clear previous layers
-  posDeliveryLeafletMap.eachLayer(layer => {
+  posDeliveryLeafletMap.eachLayer((layer) => {
     if (layer instanceof L.Marker || layer instanceof L.Polyline) {
       posDeliveryLeafletMap.removeLayer(layer);
     }
   });
 
-  // Marcador Farmacia
-  L.marker([farmaciaPt.lat, farmaciaPt.lng])
-    .addTo(posDeliveryLeafletMap)
-    .bindPopup('<b>🏥 Farmacia Davalsi</b><br>Despacho de medicamentos');
-
-  // Marcador Paciente
-  L.marker([pacientePt.lat, pacientePt.lng])
-    .addTo(posDeliveryLeafletMap)
-    .bindPopup(`<b>📍 ${data.cliente_nombre || 'Domicilio del Paciente'}</b><br>${data.cliente_direccion || ''}`);
-
-  // Marcador Repartidor (Motorizado)
-  const courierIcon = L.divIcon({
-    html: '<div style="background:#0f766e; color:white; border-radius:50%; width:32px; height:32px; display:flex; align-items:center; justify-content:center; font-size:18px; border:2px solid white; box-shadow:0 2px 6px rgba(0,0,0,0.3)">🛵</div>',
+  // 1. Marcador Cliente (Destino exacto que coincide con su dirección)
+  const clientIcon = L.divIcon({
+    html: '<div style="background:#e11d48; color:white; border-radius:50%; width:34px; height:34px; display:flex; align-items:center; justify-content:center; font-size:17px; border:2px solid white; box-shadow:0 3px 8px rgba(225,29,72,0.5)">📍</div>',
     className: '',
-    iconSize: [32, 32],
-    iconAnchor: [16, 16]
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
   });
+  L.marker([pacientePt.lat, pacientePt.lng], { icon: clientIcon })
+    .addTo(posDeliveryLeafletMap)
+    .bindPopup(`<b>📍 1. Cliente: ${escapeBarcodeXml(data.cliente_nombre || '')}</b><br>${escapeBarcodeXml(data.cliente_direccion || '')}`);
 
+  // 2. Marcador Farmacia (Origen real)
+  const phIcon = L.divIcon({
+    html: '<div style="background:#0f766e; color:white; border-radius:50%; width:34px; height:34px; display:flex; align-items:center; justify-content:center; font-size:17px; border:2px solid white; box-shadow:0 3px 8px rgba(15,118,110,0.45)">🏥</div>',
+    className: '',
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
+  });
+  L.marker([farmaciaPt.lat, farmaciaPt.lng], { icon: phIcon })
+    .addTo(posDeliveryLeafletMap)
+    .bindPopup(`<b>🏥 2. ${escapeBarcodeXml(farmaciaPt.nombre || 'Farmacia')}</b><br>${escapeBarcodeXml(farmaciaPt.direccion || 'Punto de salida')}`);
+
+  // 3. Marcador Repartidor (en farmacia o avanzando en ruta real)
+  const repLabel = data.estado_delivery === 'EN_CAMINO'
+    ? 'En camino hacia el cliente'
+    : (data.estado_delivery === 'ENTREGADO' ? 'Entregado en destino' : 'En farmacia listo para salir');
+  const courierIcon = L.divIcon({
+    html: '<div style="background:#f59e0b; color:white; border-radius:50%; width:36px; height:36px; display:flex; align-items:center; justify-content:center; font-size:19px; border:3px solid white; box-shadow:0 3px 10px rgba(245,158,11,0.6)">🛵</div>',
+    className: '',
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+  });
   posDeliveryCourierMarker = L.marker([repPt.lat, repPt.lng], { icon: courierIcon })
     .addTo(posDeliveryLeafletMap)
-    .bindPopup('<b>🛵 Pedro Ramírez</b><br>En trayecto con el pedido')
+    .bindPopup(`<b>🛵 ${escapeBarcodeXml((data.repartidor && data.repartidor.nombre) || 'Delivery Farmacia')}</b><br>${repLabel}`)
     .openPopup();
 
-  // Trazar línea de ruta
-  if (Array.isArray(data.ruta_coordenadas) && data.ruta_coordenadas.length) {
-    const latlngs = data.ruta_coordenadas.map(p => [p.lat, p.lng]);
-    L.polyline(latlngs, { color: '#0d9488', weight: 4, dashArray: '6, 6' }).addTo(posDeliveryLeafletMap);
-    posDeliveryLeafletMap.fitBounds(L.latLngBounds(latlngs), { padding: [30, 30] });
+  // Trazar RUTA VIAL REAL (OSRM) desde Farmacia -> Repartidor -> Cliente
+  const roadPoints = data.estado_delivery === 'EN_CAMINO'
+    ? [farmaciaPt, repPt, pacientePt]
+    : [farmaciaPt, pacientePt];
+  const osrm = await fetchOsrmRoadRoute(roadPoints);
+  if (osrm && osrm.latlngs.length >= 2) {
+    posDeliveryRouteLayer = L.polyline(osrm.latlngs, { color: '#0d9488', weight: 5, opacity: 0.9 }).addTo(posDeliveryLeafletMap);
+    posDeliveryLeafletMap.fitBounds(posDeliveryRouteLayer.getBounds(), { padding: [36, 36] });
+    const etaEl = document.getElementById('pos-delivery-modal-eta');
+    if (etaEl && data.estado_delivery !== 'ENTREGADO') {
+      etaEl.textContent = `${osrm.distanceKm.toFixed(1)} km • ~${osrm.durationMin} min`;
+    }
+  } else {
+    const fallback = [[farmaciaPt.lat, farmaciaPt.lng], [repPt.lat, repPt.lng], [pacientePt.lat, pacientePt.lng]];
+    posDeliveryRouteLayer = L.polyline(fallback, { color: '#0d9488', weight: 4, dashArray: '6, 6' }).addTo(posDeliveryLeafletMap);
+    posDeliveryLeafletMap.fitBounds(L.latLngBounds(fallback), { padding: [36, 36] });
   }
 }
 
 async function updatePosDeliveryStatusBtn() {
+  if (!activePosDeliveryOrderCode) {
+    showToast('No hay ningún pedido de delivery activo seleccionado.', 'error');
+    return;
+  }
   const f = sysState.authenticatedPharmacy || { id: 1 };
   const farmaciaId = Number(f.id || 1);
   const select = document.getElementById('pos-delivery-status-select');
@@ -11594,6 +12363,9 @@ window.sendChronic5dWhatsApp = sendChronic5dWhatsApp;
 window.openPosDeliveryTrackingModal = openPosDeliveryTrackingModal;
 window.closePosDeliveryTrackingModal = closePosDeliveryTrackingModal;
 window.updatePosDeliveryStatusBtn = updatePosDeliveryStatusBtn;
+window.onPosDeliveryOrderSelectChange = onPosDeliveryOrderSelectChange;
+window.capturePharmacyConfigGPS = capturePharmacyConfigGPS;
+window.geocodePharmacyConfigAddress = geocodePharmacyConfigAddress;
 
 
 // ============================================================================
@@ -13721,28 +14493,30 @@ async function populatePosCourierAssignSelect(trackingData) {
   if (!sel || !sysState.authenticatedPharmacy) return;
   try {
     const fid = sysState.authenticatedPharmacy.id || 1;
-    const res = await fetch(`/api/staff/users?farmacia_id=${fid}`);
+    const res = await fetch(`/api/delivery/repartidores?farmacia_id=${fid}`);
     const data = await res.json();
-    const list = (data && data.ok && Array.isArray(data.users || data.staff)) ? (data.users || data.staff) : [];
-    const couriers = list.filter((u) => String(u.rol || '').toUpperCase() === 'REPARTIDOR');
-    const others = list.filter((u) => String(u.rol || '').toUpperCase() !== 'REPARTIDOR');
-    const ordered = [...couriers, ...others];
+    const couriers = (data && data.ok && Array.isArray(data.repartidores)) ? data.repartidores : [];
+    sysState.deliveryCouriers = couriers;
     const currentName = trackingData && trackingData.repartidor ? trackingData.repartidor.nombre : '';
-    sel.innerHTML = '<option value="">Elegir repartidor registrado...</option>' + ordered.map((u) => {
-      const roleTag = String(u.rol || '').toUpperCase() === 'REPARTIDOR' ? '🛵' : '👤';
+    if (!couriers.length) {
+      sel.innerHTML = '<option value="">Sin delivery registrado (0)</option>';
+      return;
+    }
+    sel.innerHTML = '<option value="">Elegir delivery registrado...</option>' + couriers.map((u) => {
+      const gpsTag = u.gps_en_linea ? '🟢 GPS activo' : '⚪ GPS en espera';
       const val = `${u.nombre_completo} (${u.username})`;
       const selected = currentName && currentName.includes(u.nombre_completo) ? 'selected' : '';
-      return `<option value="${val}" ${selected}>${roleTag} ${u.nombre_completo} (${u.rol})</option>`;
+      return `<option value="${escapeBarcodeXml(val)}" ${selected}>🛵 ${escapeBarcodeXml(u.nombre_completo)} — ${gpsTag}</option>`;
     }).join('');
   } catch (e) {}
 }
 
-async function assignCourierFromPosModal() {
+async function assignCourierFromPosModal(iniciarEnvio = true) {
   const sel = document.getElementById('pos-delivery-assign-courier-select');
-  const orderCode = document.getElementById('pos-delivery-modal-order')?.textContent?.trim();
+  const orderCode = activePosDeliveryOrderCode || document.getElementById('pos-delivery-modal-order')?.textContent?.trim();
   const repName = sel ? sel.value.trim() : '';
-  if (!orderCode || !repName) {
-    showToast('Selecciona un repartidor registrado para asignar.', 'error');
+  if (!orderCode || orderCode === '—' || orderCode === 'Sin pedidos activos' || !repName) {
+    showToast('Selecciona un repartidor registrado para asignar y mandar el pedido.', 'error');
     return;
   }
   const fid = sysState.authenticatedPharmacy ? sysState.authenticatedPharmacy.id : 1;
@@ -13754,13 +14528,13 @@ async function assignCourierFromPosModal() {
         farmacia_id: fid,
         codigo_orden: orderCode,
         repartidor_nombre: repName,
+        iniciar_envio: !!iniciarEnvio,
       }),
     });
     const data = await res.json();
     if (data.ok) {
-      const nameEl = document.getElementById('pos-delivery-modal-courier-name');
-      if (nameEl) nameEl.textContent = data.repartidor_nombre;
-      showToast(`🛵 Repartidor asignado: ${data.repartidor_nombre}`, 'success');
+      showToast(`🚀 Pedido #${orderCode} enviado con ${data.repartidor_nombre}. Mapa activo en vivo.`, 'success');
+      await refreshPosDeliveryTrackingData(orderCode);
     } else {
       showToast(data.error || 'No se pudo asignar el repartidor.', 'error');
     }
@@ -13942,7 +14716,7 @@ async function loadSuppliersAndInvoices() {
 
     if (invBox) {
       invBox.innerHTML = invs.length === 0
-        ? '<p class="text-xs text-slate-400 p-3 bg-slate-50 rounded-xl">Aún no hay facturas de compra registradas al reponer lotes.</p>'
+        ? '<p class="text-xs text-slate-400 p-3 bg-slate-50 rounded-xl">Aún no hay facturas de compra registradas al reponer inventario.</p>'
         : invs.map((inv) => {
           const isPend = inv.estado_pago === 'PENDIENTE';
           return `
@@ -13953,7 +14727,7 @@ async function loadSuppliersAndInvoices() {
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${isPend ? 'bg-amber-200 text-amber-950' : 'bg-emerald-100 text-emerald-800'}">${inv.condicion_pago} • ${inv.estado_pago}</span>
                 </div>
                 <p class="font-bold text-slate-800">${inv.proveedor_nombre} — ${inv.producto_nombre}</p>
-                <p class="text-[11px] text-slate-500">Lote: <strong class="font-mono">${inv.lote}</strong> • Cant: <strong>+${inv.cantidad_unidades}</strong> unid. • Total: <strong class="text-teal-700">${formatRD(inv.costo_total_rd)}</strong></p>
+                <p class="text-[11px] text-slate-500">Cant: <strong>+${inv.cantidad_unidades}</strong> unid. • Total: <strong class="text-teal-700">${formatRD(inv.costo_total_rd)}</strong></p>
               </div>
               ${isPend ? `
                 <button type="button" onclick="markPurchasePaid(${inv.id})" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] cursor-pointer">
@@ -14070,11 +14844,13 @@ async function onWriteOffProductChange(preferredLote = '') {
 
   if (woCurrentLots.length === 0 && p) {
     const stk = (p.inventario && p.inventario.stock_total_unidades) ?? p.stock_total_unidades ?? 0;
-    lotSel.innerHTML = `<option value="0" data-lote="${p.lote || 'SIN-LOTE'}" data-disp="${stk}">${p.lote || 'Lote Principal'} • Vence: ${p.fecha_vencimiento || 'N/A'} (${stk} u.)</option>`;
+    const expTxt = (p.fecha_vencimiento && !String(p.fecha_vencimiento).startsWith('209')) ? `Vence: ${p.fecha_vencimiento}` : 'Sin vencimiento';
+    lotSel.innerHTML = `<option value="0" data-lote="${p.lote || 'SIN-VENC'}" data-disp="${stk}">📅 ${expTxt} (${stk} u. disponibles)</option>`;
   } else {
-    lotSel.innerHTML = woCurrentLots.map((l) =>
-      `<option value="${l.id}" data-lote="${l.numero_lote}" data-disp="${l.cantidad_disponible}">${l.numero_lote} • Vence: ${l.fecha_vencimiento} (${l.cantidad_disponible} u.)</option>`
-    ).join('');
+    lotSel.innerHTML = woCurrentLots.map((l) => {
+      const expTxt = (l.fecha_vencimiento && !String(l.fecha_vencimiento).startsWith('209')) ? `Vence: ${l.fecha_vencimiento}` : 'Sin vencimiento';
+      return `<option value="${l.id}" data-lote="${l.numero_lote}" data-disp="${l.cantidad_disponible}">📅 ${expTxt} (${l.cantidad_disponible} u. disponibles)</option>`;
+    }).join('');
     if (preferredLote) {
       const match = woCurrentLots.find((l) => l.numero_lote === preferredLote);
       if (match) lotSel.value = String(match.id);
@@ -14144,9 +14920,9 @@ async function submitLotWriteOff(event) {
     await loadSysDashboard();
     await onWriteOffProductChange();
     await loadLotWriteOffHistory();
-    showToast(`🗑️ Baja registrada: -${data.record.cantidad_unidades} u. del lote ${data.record.numero_lote} (Pérdida: ${formatRD(data.record.costo_total_perdido_rd)}).`, 'success');
+    showToast(`🗑️ Baja registrada: -${data.record.cantidad_unidades} u. (Pérdida: ${formatRD(data.record.costo_total_perdido_rd)}).`, 'success');
   } catch (e) {
-    showToast('Error al registrar la baja del lote.', 'error');
+    showToast('Error al registrar la baja de inventario.', 'error');
   }
 }
 
@@ -14172,7 +14948,7 @@ async function loadLotWriteOffHistory() {
             <span class="font-extrabold text-slate-900">${r.producto_nombre}</span>
             <span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800">${r.motivo_tipo}</span>
           </div>
-          <p class="text-[11px] text-slate-600">Lote: <strong class="font-mono">${r.numero_lote}</strong> • Baja: <strong>-${r.cantidad_unidades} u.</strong> • Resp: ${r.responsable}</p>
+          <p class="text-[11px] text-slate-600">Baja: <strong>-${r.cantidad_unidades} u.</strong> • Resp: ${r.responsable}</p>
           ${r.motivo_detalle ? `<p class="text-[10px] text-slate-400">${r.motivo_detalle}</p>` : ''}
         </div>
         <div class="text-right">
@@ -14186,9 +14962,546 @@ async function loadLotWriteOffHistory() {
 
 
 // ============================================================================
-// IMPRESOR DE ETIQUETAS DE PRECIO Y CÓDIGO DE BARRAS ESCANEABLE
+// MOTOR REAL DE CÓDIGOS DE BARRAS ESCANEABLES (ISO/IEC 15420 EAN-13 & ISO/IEC 15417 CODE 128B)
+// Cero dependencias externas, alta nitidez para lectores láser y 2D, impresión y descarga PNG/SVG
 // ============================================================================
 
+const FARMASYS_EAN13_L = [
+  '0001101', '0011001', '0010011', '0111101', '0100011',
+  '0110001', '0101111', '0111011', '0110111', '0001011',
+];
+const FARMASYS_EAN13_G = [
+  '0100111', '0110011', '0011011', '0100001', '0011101',
+  '0111001', '0000101', '0010001', '0001001', '0010111',
+];
+const FARMASYS_EAN13_R = [
+  '1110010', '1100110', '1101100', '1000010', '1011100',
+  '1001110', '1010000', '1000100', '1001000', '1110100',
+];
+const FARMASYS_EAN13_PARITY = [
+  'LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG',
+  'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL',
+];
+
+const FARMASYS_CODE128_PATTERNS = [
+  '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
+  '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132',
+  '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211',
+  '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313',
+  '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331',
+  '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111',
+  '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214',
+  '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111',
+  '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141',
+  '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141',
+  '114131', '311141', '411131', '211412', '211214', '211232', '2331112',
+];
+
+function computeEan13CheckDigit(digits12) {
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += parseInt(digits12[i], 10) * (i % 2 === 0 ? 1 : 3);
+  }
+  return String((10 - (sum % 10)) % 10);
+}
+
+function generateUniqueEan13Code() {
+  const existing = new Set(
+    (sysState.products || []).map((p) => String(p.codigo_barras || '').trim())
+  );
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let base = '746';
+    for (let i = 0; i < 9; i++) {
+      base += Math.floor(Math.random() * 10);
+    }
+    const code = base + computeEan13CheckDigit(base);
+    if (!existing.has(code)) return code;
+  }
+  const fallbackBase = ('746' + String(Date.now()).slice(-9)).slice(0, 12);
+  return fallbackBase + computeEan13CheckDigit(fallbackBase);
+}
+
+function encodeEan13Bits(code13) {
+  const first = parseInt(code13[0], 10);
+  const parity = FARMASYS_EAN13_PARITY[first];
+  let bits = '101';
+  let guardMask = '111';
+  for (let i = 1; i <= 6; i++) {
+    const d = parseInt(code13[i], 10);
+    bits += parity[i - 1] === 'L' ? FARMASYS_EAN13_L[d] : FARMASYS_EAN13_G[d];
+    guardMask += '0000000';
+  }
+  bits += '01010';
+  guardMask += '11111';
+  for (let i = 7; i <= 12; i++) {
+    const d = parseInt(code13[i], 10);
+    bits += FARMASYS_EAN13_R[d];
+    guardMask += '0000000';
+  }
+  bits += '101';
+  guardMask += '111';
+  return { format: 'EAN-13', displayCode: code13, bits, guardMask, quietModules: 12 };
+}
+
+function encodeCode128BBits(rawText) {
+  const clean = String(rawText || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7E]/g, '')
+    .trim() || '000000000000';
+  const values = [104]; // Start Code B
+  let checksum = 104;
+  for (let i = 0; i < clean.length; i++) {
+    const v = clean.charCodeAt(i) - 32;
+    values.push(v);
+    checksum += v * (i + 1);
+  }
+  values.push(checksum % 103);
+  values.push(106); // Stop
+
+  let bits = '';
+  for (let idx = 0; idx < values.length; idx++) {
+    const pat = FARMASYS_CODE128_PATTERNS[values[idx]];
+    for (let j = 0; j < pat.length; j++) {
+      const w = parseInt(pat[j], 10);
+      bits += (j % 2 === 0 ? '1' : '0').repeat(w);
+    }
+  }
+  return {
+    format: 'CODE 128B',
+    displayCode: clean,
+    bits,
+    guardMask: '0'.repeat(bits.length),
+    quietModules: 12,
+  };
+}
+
+function encodeScannableBarcode(rawCode) {
+  const trimmed = String(rawCode || '').trim();
+  if (/^\d{12}$/.test(trimmed)) {
+    return encodeEan13Bits(trimmed + computeEan13CheckDigit(trimmed));
+  }
+  if (/^\d{13}$/.test(trimmed)) {
+    const expected = computeEan13CheckDigit(trimmed.slice(0, 12));
+    if (trimmed[12] === expected) {
+      return encodeEan13Bits(trimmed);
+    }
+  }
+  return encodeCode128BBits(trimmed);
+}
+
+function escapeBarcodeXml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeBarcodeFilename(str) {
+  return String(str || 'producto')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40) || 'producto';
+}
+
+function buildScannableBarcodeSvgData(rawCode, opts = {}) {
+  const enc = encodeScannableBarcode(rawCode);
+  const moduleWidth = opts.moduleWidth || 2;
+  const barHeight = opts.barHeight || 56;
+  const guardExtra = enc.format === 'EAN-13' ? 7 : 0;
+  const topPad = opts.topPad !== undefined ? opts.topPad : 8;
+  const bottomPad = opts.bottomPad !== undefined ? opts.bottomPad : 20;
+  const quiet = Math.max(10, opts.quietModules || enc.quietModules || 12);
+
+  const totalModules = enc.bits.length + quiet * 2;
+  const width = totalModules * moduleWidth;
+  const height = topPad + barHeight + bottomPad;
+
+  const rects = [`<rect x="0" y="0" width="${width}" height="${height}" fill="#FFFFFF"/>`];
+  let i = 0;
+  while (i < enc.bits.length) {
+    if (enc.bits[i] === '1') {
+      const isGuard = enc.guardMask[i] === '1';
+      let j = i;
+      while (j < enc.bits.length && enc.bits[j] === '1' && (enc.guardMask[j] === '1') === isGuard) {
+        j++;
+      }
+      const x = (quiet + i) * moduleWidth;
+      const w = (j - i) * moduleWidth;
+      const h = isGuard ? barHeight + guardExtra : barHeight;
+      rects.push(`<rect x="${x}" y="${topPad}" width="${w}" height="${h}" fill="#000000"/>`);
+      i = j;
+    } else {
+      i++;
+    }
+  }
+
+  let textSvg = '';
+  const textY = topPad + barHeight + 15;
+  if (enc.format === 'EAN-13' && enc.displayCode.length === 13) {
+    const d0 = enc.displayCode[0];
+    const leftGroup = enc.displayCode.slice(1, 7);
+    const rightGroup = enc.displayCode.slice(7, 13);
+    const fontSize = Math.round(moduleWidth * 6.5);
+    const xFirst = Math.round((quiet - 5.5) * moduleWidth);
+    const xLeft = Math.round((quiet + 3 + 21) * moduleWidth);
+    const xRight = Math.round((quiet + 3 + 42 + 5 + 21) * moduleWidth);
+    textSvg =
+      `<text x="${xFirst}" y="${textY}" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="${fontSize}" font-weight="700" fill="#000000">${escapeBarcodeXml(d0)}</text>` +
+      `<text x="${xLeft}" y="${textY}" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="${fontSize}" font-weight="700" letter-spacing="1" fill="#000000">${escapeBarcodeXml(leftGroup)}</text>` +
+      `<text x="${xRight}" y="${textY}" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="${fontSize}" font-weight="700" letter-spacing="1" fill="#000000">${escapeBarcodeXml(rightGroup)}</text>`;
+  } else {
+    const fontSize = Math.max(11, Math.round(moduleWidth * 6.2));
+    textSvg = `<text x="${Math.round(width / 2)}" y="${textY}" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="${fontSize}" font-weight="700" letter-spacing="1" fill="#000000">${escapeBarcodeXml(enc.displayCode)}</text>`;
+  }
+
+  return {
+    enc,
+    width,
+    height,
+    innerSvg: rects.join('') + textSvg,
+    svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges">${rects.join('')}${textSvg}</svg>`,
+  };
+}
+
+function renderScannableBarcodeToSvg(svgEl, rawCode, opts = {}) {
+  if (!svgEl) return null;
+  const built = buildScannableBarcodeSvgData(rawCode, opts);
+  svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  svgEl.setAttribute('viewBox', `0 0 ${built.width} ${built.height}`);
+  svgEl.setAttribute('width', String(built.width));
+  svgEl.setAttribute('height', String(built.height));
+  svgEl.setAttribute('shape-rendering', 'crispEdges');
+  svgEl.style.background = '#FFFFFF';
+  svgEl.innerHTML = built.innerSvg;
+  return built.enc;
+}
+
+function triggerFileDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 500);
+}
+
+function downloadScannableBarcodePng(rawCode, meta = {}) {
+  const enc = encodeScannableBarcode(rawCode);
+  const includeMeta = meta.includeMeta !== false;
+  const phName = includeMeta ? String(meta.phName || '').trim() : '';
+  const prodName = includeMeta ? String(meta.name || '').trim() : '';
+  const priceText = includeMeta ? String(meta.priceText || '').trim() : '';
+
+  // Alta resolución con ancho de módulo entero exacto (4px por barra mínima) sin difuminado
+  const modulePx = 4;
+  const quiet = Math.max(12, enc.quietModules || 12);
+  const barHeight = 140;
+  const guardExtra = enc.format === 'EAN-13' ? 18 : 0;
+  const barcodeWidth = (enc.bits.length + quiet * 2) * modulePx;
+
+  const sidePad = 24;
+  const canvasWidth = Math.max(barcodeWidth + sidePad * 2, includeMeta ? 520 : barcodeWidth + sidePad * 2);
+
+  let yCursor = 24;
+  const headerLines = [];
+  if (phName) {
+    headerLines.push({ text: phName.toUpperCase(), font: 'bold 18px Arial, sans-serif', color: '#0f766e', h: 24 });
+  }
+  if (prodName) {
+    headerLines.push({ text: prodName.slice(0, 48), font: 'bold 24px Arial, sans-serif', color: '#0f172a', h: 32 });
+  }
+  if (priceText) {
+    headerLines.push({ text: priceText, font: '900 32px Arial, sans-serif', color: '#000000', h: 40 });
+  }
+
+  const headerTotal = headerLines.reduce((acc, l) => acc + l.h, 0) + (headerLines.length ? 12 : 0);
+  const digitsAreaH = 44;
+  const canvasHeight = yCursor + headerTotal + barHeight + digitsAreaH + 22;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasWidth;
+  canvas.height = canvasHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  // Fondo blanco puro obligatorio para contraste máximo del lector láser / 2D
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (const line of headerLines) {
+    ctx.font = line.font;
+    ctx.fillStyle = line.color;
+    ctx.fillText(line.text, Math.round(canvasWidth / 2), yCursor, canvasWidth - 36);
+    yCursor += line.h;
+  }
+  if (headerLines.length) yCursor += 10;
+
+  const barcodeOriginX = Math.round((canvasWidth - barcodeWidth) / 2);
+  ctx.fillStyle = '#000000';
+  let i = 0;
+  while (i < enc.bits.length) {
+    if (enc.bits[i] === '1') {
+      const isGuard = enc.guardMask[i] === '1';
+      let j = i;
+      while (j < enc.bits.length && enc.bits[j] === '1' && (enc.guardMask[j] === '1') === isGuard) {
+        j++;
+      }
+      const x = barcodeOriginX + (quiet + i) * modulePx;
+      const w = (j - i) * modulePx;
+      const h = isGuard ? barHeight + guardExtra : barHeight;
+      ctx.fillRect(x, yCursor, w, h);
+      i = j;
+    } else {
+      i++;
+    }
+  }
+
+  // Dígitos legibles debajo de las barras
+  const textY = yCursor + barHeight + 10;
+  ctx.fillStyle = '#000000';
+  ctx.font = 'bold 28px Consolas, "Courier New", monospace';
+  if (enc.format === 'EAN-13' && enc.displayCode.length === 13) {
+    const d0 = enc.displayCode[0];
+    const leftGroup = enc.displayCode.slice(1, 7);
+    const rightGroup = enc.displayCode.slice(7, 13);
+    ctx.fillText(d0, barcodeOriginX + Math.round((quiet - 5.5) * modulePx), textY);
+    ctx.fillText(leftGroup, barcodeOriginX + Math.round((quiet + 3 + 21) * modulePx), textY);
+    ctx.fillText(rightGroup, barcodeOriginX + Math.round((quiet + 3 + 42 + 5 + 21) * modulePx), textY);
+  } else {
+    ctx.fillText(enc.displayCode, Math.round(canvasWidth / 2), textY, barcodeWidth);
+  }
+
+  const slug = sanitizeBarcodeFilename(meta.name || 'etiqueta');
+  const filename = `codigo_barras_${slug}_${enc.displayCode}.png`;
+  if (canvas.toBlob) {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        triggerFileDownload(blob, filename);
+        showToast(`💾 Código de barras guardado en tu PC: ${filename}`, 'success');
+      }
+    }, 'image/png');
+  } else {
+    const dataUrl = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast(`💾 Código de barras guardado en tu PC: ${filename}`, 'success');
+  }
+}
+
+function downloadScannableBarcodeSvg(rawCode, meta = {}) {
+  const built = buildScannableBarcodeSvgData(rawCode, { moduleWidth: 2, barHeight: 62 });
+  const includeMeta = meta.includeMeta !== false;
+  const phName = includeMeta ? String(meta.phName || '').trim() : '';
+  const prodName = includeMeta ? String(meta.name || '').trim() : '';
+  const priceText = includeMeta ? String(meta.priceText || '').trim() : '';
+
+  const totalW = Math.max(built.width + 20, includeMeta ? 270 : built.width + 20);
+  let y = 14;
+  const headerEls = [];
+  if (phName) {
+    headerEls.push(`<text x="${Math.round(totalW / 2)}" y="${y}" text-anchor="middle" font-family="Arial, sans-serif" font-size="9" font-weight="800" fill="#0f766e">${escapeBarcodeXml(phName.toUpperCase())}</text>`);
+    y += 13;
+  }
+  if (prodName) {
+    headerEls.push(`<text x="${Math.round(totalW / 2)}" y="${y}" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" font-weight="800" fill="#0f172a">${escapeBarcodeXml(prodName.slice(0, 44))}</text>`);
+    y += 17;
+  }
+  if (priceText) {
+    headerEls.push(`<text x="${Math.round(totalW / 2)}" y="${y}" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="900" fill="#000000">${escapeBarcodeXml(priceText)}</text>`);
+    y += 12;
+  }
+
+  const offsetX = Math.round((totalW - built.width) / 2);
+  const totalH = y + built.height + 6;
+  const fullSvg =
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" shape-rendering="crispEdges">` +
+    `<rect x="0" y="0" width="${totalW}" height="${totalH}" fill="#FFFFFF"/>` +
+    headerEls.join('') +
+    `<g transform="translate(${offsetX}, ${y})">${built.innerSvg}</g>` +
+    `</svg>`;
+
+  const slug = sanitizeBarcodeFilename(meta.name || 'etiqueta');
+  const filename = `codigo_barras_${slug}_${built.enc.displayCode}.svg`;
+  const blob = new Blob([fullSvg], { type: 'image/svg+xml;charset=utf-8' });
+  triggerFileDownload(blob, filename);
+  showToast(`📐 Código vectorial guardado en tu PC: ${filename}`, 'success');
+}
+
+function printScannableBarcodeLabels(meta, copies = 1, fmt = 'TERMICAS') {
+  const built = buildScannableBarcodeSvgData(meta.barcodeVal, { moduleWidth: 2, barHeight: 54 });
+  const includeMeta = meta.includeMeta !== false;
+  const safeCopies = Math.min(100, Math.max(1, parseInt(copies, 10) || 1));
+
+  const cardHtml = `
+    <div class="label-card">
+      ${includeMeta && meta.phName ? `<div class="ph">${escapeBarcodeXml(meta.phName)}</div>` : ''}
+      ${includeMeta && meta.name ? `<div class="name">${escapeBarcodeXml(meta.name)}</div>` : ''}
+      ${includeMeta && meta.priceText ? `<div class="price">${escapeBarcodeXml(meta.priceText)}</div>` : ''}
+      <div class="bc">${built.svgMarkup}</div>
+    </div>
+  `;
+  const allCards = Array(safeCopies).fill(cardHtml).join('');
+
+  const pageCss = fmt === 'TERMICAS'
+    ? `@page { size: 58mm auto; margin: 2mm; } body { margin: 0; background: #fff; font-family: Arial, sans-serif; } .grid { display: flex; flex-direction: column; gap: 3mm; align-items: center; } .label-card { width: 52mm; background: #fff; text-align: center; border-bottom: 1px dashed #cbd5e1; padding: 2mm 1mm 3mm; page-break-inside: avoid; }`
+    : `@page { size: letter; margin: 8mm; } body { margin: 0; background: #fff; font-family: Arial, sans-serif; } .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; } .label-card { background: #fff; border: 1px dashed #94a3b8; border-radius: 6px; padding: 3mm 2mm; text-align: center; page-break-inside: avoid; }`;
+
+  const w = window.open('', '_blank', 'width=760,height=660');
+  if (!w) {
+    showToast('Tu navegador bloqueó la ventana de impresión. Permite ventanas emergentes o usa Guardar PNG.', 'error');
+    return;
+  }
+  w.document.write(`
+    <!doctype html>
+    <html lang="es">
+    <head>
+      <meta charset="utf-8" />
+      <title>Etiquetas - ${escapeBarcodeXml(meta.name || meta.barcodeVal)}</title>
+      <style>
+        * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
+        ${pageCss}
+        .ph { font-size: 8px; font-weight: 800; text-transform: uppercase; color: #0f766e; letter-spacing: 0.4px; }
+        .name { font-size: 10px; font-weight: 800; color: #0f172a; margin: 1px 0; line-height: 1.15; }
+        .price { font-size: 14px; font-weight: 900; color: #000; margin: 1px 0 2px; }
+        .bc { background: #fff; display: flex; justify-content: center; }
+        .bc svg { max-width: 100%; height: auto; shape-rendering: crispEdges; }
+      </style>
+    </head>
+    <body>
+      <div class="grid">${allCards}</div>
+      <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 200); };<\/script>
+    </body>
+    </html>
+  `);
+  w.document.close();
+}
+
+// --- Controles en vivo dentro de "Nuevo Medicamento / Mercancía" ---
+function getNewProductBarcodeMeta() {
+  const inp = document.getElementById('np-barcode');
+  let code = (inp?.value || '').trim();
+  if (!code) {
+    code = generateUniqueEan13Code();
+    if (inp) inp.value = code;
+  }
+  const name = (document.getElementById('np-name')?.value || '').trim() || 'Nuevo Producto';
+  const priceVal = parseFloat(document.getElementById('np-price')?.value || '0') || 0;
+  const pres = typeof getSelectedNewProductPresentation === 'function' ? getSelectedNewProductPresentation() : '';
+  const phName = (sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.nombre) || 'Farmacia';
+  return {
+    barcodeVal: code,
+    name: pres ? `${name} (${pres})` : name,
+    priceText: priceVal > 0 ? formatRD(priceVal) : '',
+    phName,
+    includeMeta: true,
+  };
+}
+
+function refreshNewProductBarcodePreview() {
+  const svgEl = document.getElementById('np-barcode-preview-svg');
+  if (!svgEl) return;
+  const code = (document.getElementById('np-barcode')?.value || '').trim();
+  const badgeEl = document.getElementById('np-barcode-format-badge');
+  const metaEl = document.getElementById('np-barcode-meta-preview');
+  const name = (document.getElementById('np-name')?.value || '').trim() || 'Nuevo Producto';
+  const priceVal = parseFloat(document.getElementById('np-price')?.value || '0') || 0;
+
+  if (metaEl) {
+    metaEl.textContent = priceVal > 0 ? `${name} — ${formatRD(priceVal)}` : name;
+  }
+  if (!code) {
+    svgEl.innerHTML = '';
+    if (badgeEl) badgeEl.textContent = 'Sin código';
+    return;
+  }
+  const enc = renderScannableBarcodeToSvg(svgEl, code, { moduleWidth: 2, barHeight: 46 });
+  if (badgeEl && enc) {
+    badgeEl.textContent = `${enc.format} • Listo para lector`;
+  }
+}
+
+function printNewProductBarcode() {
+  const meta = getNewProductBarcodeMeta();
+  printScannableBarcodeLabels(meta, 1, 'TERMICAS');
+}
+
+function downloadNewProductBarcode(ext = 'png') {
+  const meta = getNewProductBarcodeMeta();
+  if (ext === 'svg') downloadScannableBarcodeSvg(meta.barcodeVal, meta);
+  else downloadScannableBarcodePng(meta.barcodeVal, meta);
+}
+
+// --- Controles en vivo dentro de "Editar Producto" ---
+function generateEditProductBarcode() {
+  const inp = document.getElementById('edit-prod-barcode');
+  const code = generateUniqueEan13Code();
+  if (inp) inp.value = code;
+  refreshEditProductBarcodePreview();
+}
+
+function getEditProductBarcodeMeta() {
+  const inp = document.getElementById('edit-prod-barcode');
+  let code = (inp?.value || '').trim();
+  if (!code) {
+    code = generateUniqueEan13Code();
+    if (inp) inp.value = code;
+  }
+  const name = (document.getElementById('edit-prod-name')?.value || '').trim() || 'Producto';
+  const priceVal = parseFloat(document.getElementById('edit-prod-price')?.value || '0') || 0;
+  const phName = (sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.nombre) || 'Farmacia';
+  return {
+    barcodeVal: code,
+    name,
+    priceText: priceVal > 0 ? formatRD(priceVal) : '',
+    phName,
+    includeMeta: true,
+  };
+}
+
+function refreshEditProductBarcodePreview() {
+  const svgEl = document.getElementById('edit-prod-barcode-svg');
+  if (!svgEl) return;
+  const code = (document.getElementById('edit-prod-barcode')?.value || '').trim();
+  const badgeEl = document.getElementById('edit-prod-barcode-badge');
+  if (!code) {
+    svgEl.innerHTML = '';
+    if (badgeEl) badgeEl.textContent = 'Sin código';
+    return;
+  }
+  const enc = renderScannableBarcodeToSvg(svgEl, code, { moduleWidth: 2, barHeight: 42 });
+  if (badgeEl && enc) {
+    badgeEl.textContent = `${enc.format} • Listo para lector`;
+  }
+}
+
+function printEditProductBarcode() {
+  const meta = getEditProductBarcodeMeta();
+  printScannableBarcodeLabels(meta, 1, 'TERMICAS');
+}
+
+function downloadEditProductBarcode(ext = 'png') {
+  const meta = getEditProductBarcodeMeta();
+  if (ext === 'svg') downloadScannableBarcodeSvg(meta.barcodeVal, meta);
+  else downloadScannableBarcodePng(meta.barcodeVal, meta);
+}
+
+// --- Modal dedicado: Impresor de Etiquetas y Códigos de Barras ---
 function openBarcodeLabelsModal(productId = null) {
   const modal = document.getElementById('barcode-labels-modal');
   if (!modal) return;
@@ -14198,7 +15511,9 @@ function openBarcodeLabelsModal(productId = null) {
   const sel = document.getElementById('lbl-product-select');
   if (sel) {
     const prods = sysState.products || [];
-    sel.innerHTML = prods.map((p) => `<option value="${p.id}">${p.nombre_comercial} (${p.codigo_barras || 'FMS-' + p.id})</option>`).join('');
+    sel.innerHTML = prods
+      .map((p) => `<option value="${p.id}">${p.nombre_comercial} (${p.codigo_barras || 'FMS-' + p.id})</option>`)
+      .join('');
     if (productId) sel.value = String(productId);
   }
   renderBarcodeLabelPreview();
@@ -14221,12 +15536,15 @@ function getSelectedLabelData() {
   const barcodeVal = String(p.codigo_barras || `FMS-${p.id}`).trim();
   const phName = (sysState.authenticatedPharmacy && sysState.authenticatedPharmacy.nombre) || 'Farmacia';
   const showPh = document.getElementById('lbl-show-pharmacy')?.checked !== false;
+  const includeMeta = document.getElementById('lbl-show-meta')?.checked !== false;
   return {
     product: p,
     presTag,
+    name: `${p.nombre_comercial} (${presTag})`,
     priceText: formatRD(presPrice),
     barcodeVal,
     phName: showPh ? phName : '',
+    includeMeta,
   };
 }
 
@@ -14237,22 +15555,36 @@ function renderBarcodeLabelPreview() {
   const nameEl = document.getElementById('lbl-prev-name');
   const priceEl = document.getElementById('lbl-prev-price');
   const svgEl = document.getElementById('lbl-prev-barcode-svg');
+  const badgeEl = document.getElementById('lbl-barcode-format-badge');
 
-  if (phEl) phEl.textContent = d.phName;
-  if (nameEl) nameEl.textContent = `${d.product.nombre_comercial} (${d.presTag})`;
-  if (priceEl) priceEl.textContent = d.priceText;
-  if (svgEl && typeof JsBarcode !== 'undefined') {
-    try {
-      JsBarcode(svgEl, d.barcodeVal, {
-        format: 'CODE128',
-        width: 1.6,
-        height: 40,
-        displayValue: true,
-        fontSize: 11,
-        margin: 2,
-      });
-    } catch (e) {}
+  if (phEl) {
+    phEl.textContent = d.phName;
+    phEl.classList.toggle('hidden', !d.includeMeta || !d.phName);
   }
+  if (nameEl) {
+    nameEl.textContent = d.name;
+    nameEl.classList.toggle('hidden', !d.includeMeta);
+  }
+  if (priceEl) {
+    priceEl.textContent = d.priceText;
+    priceEl.classList.toggle('hidden', !d.includeMeta);
+  }
+  if (svgEl) {
+    const enc = renderScannableBarcodeToSvg(svgEl, d.barcodeVal, { moduleWidth: 2, barHeight: 52 });
+    if (badgeEl && enc) {
+      badgeEl.textContent = `${enc.format} • Estándar ISO`;
+    }
+  }
+}
+
+function downloadBarcodeLabelFile(ext = 'png') {
+  const d = getSelectedLabelData();
+  if (!d) {
+    showToast('Seleccione un producto primero.', 'error');
+    return;
+  }
+  if (ext === 'svg') downloadScannableBarcodeSvg(d.barcodeVal, d);
+  else downloadScannableBarcodePng(d.barcodeVal, d);
 }
 
 function printBarcodeLabels() {
@@ -14260,48 +15592,7 @@ function printBarcodeLabels() {
   if (!d) return;
   const copies = Math.min(100, Math.max(1, parseInt(document.getElementById('lbl-copies')?.value || '1', 10) || 1));
   const fmt = document.getElementById('lbl-format-select')?.value || 'TERMICAS';
-  const svgHtml = document.getElementById('lbl-prev-barcode-svg')?.outerHTML || `<div style="font-family:monospace;font-weight:bold;">*${d.barcodeVal}*</div>`;
-
-  const cardHtml = `
-    <div class="label-card">
-      ${d.phName ? `<div class="ph">${d.phName}</div>` : ''}
-      <div class="name">${d.product.nombre_comercial} (${d.presTag})</div>
-      <div class="price">${d.priceText}</div>
-      <div class="bc">${svgHtml}</div>
-    </div>
-  `;
-  const allCards = Array(copies).fill(cardHtml).join('');
-
-  const pageCss = fmt === 'TERMICAS'
-    ? `@page { size: 58mm auto; margin: 2mm; } body { margin: 0; font-family: Arial, sans-serif; } .grid { display: flex; flex-direction: column; gap: 4mm; align-items: center; } .label-card { width: 52mm; text-align: center; border-bottom: 1px dashed #cbd5e1; padding-bottom: 3mm; page-break-inside: avoid; }`
-    : `@page { size: letter; margin: 10mm; } body { margin: 0; font-family: Arial, sans-serif; } .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; } .label-card { border: 1px dashed #94a3b8; border-radius: 6px; padding: 3mm; text-align: center; page-break-inside: avoid; }`;
-
-  const w = window.open('', '_blank', 'width=720,height=640');
-  if (!w) {
-    window.print();
-    return;
-  }
-  w.document.write(`
-    <!doctype html>
-    <html lang="es">
-    <head>
-      <meta charset="utf-8" />
-      <title>Etiquetas - ${d.product.nombre_comercial}</title>
-      <style>
-        ${pageCss}
-        .ph { font-size: 8px; font-weight: 800; text-transform: uppercase; color: #0f766e; }
-        .name { font-size: 10px; font-weight: 800; color: #0f172a; margin: 1px 0; }
-        .price { font-size: 15px; font-weight: 900; color: #000; margin: 1px 0; }
-        .bc svg { max-width: 100%; height: auto; }
-      </style>
-    </head>
-    <body>
-      <div class="grid">${allCards}</div>
-      <script>setTimeout(function(){ window.print(); }, 250);<\/script>
-    </body>
-    </html>
-  `);
-  w.document.close();
+  printScannableBarcodeLabels(d, copies, fmt);
 }
 
 
@@ -14722,3 +16013,888 @@ function printCurrentPharmaCareForm() {
   `);
   w.document.close();
 }
+
+// ============================================================================
+// NUEVA COMPRA POR FOTO DE FACTURA (LECTOR ÓPTICO OCR + SUGERENCIA PRECIO 30% GANANCIA NETA)
+// ============================================================================
+
+const PHOTO_PURCHASE_PRESENTATIONS = [
+  'Tabletas',
+  'Jarabes',
+  'Ampollas',
+  'Óvulos',
+  'Cremas y Pomadas',
+  'Shampoo',
+  'Gotas',
+  'Aerosol',
+  'Spray Nasal',
+  'Enema',
+  'Otros',
+];
+
+const photoPurchaseState = {
+  rows: [],
+  nextRowId: 1,
+  imageDataUrl: '',
+  zoom: 1,
+  rotation: 0,
+  ocrBusy: false,
+};
+
+let _tesseractLoaderPromise = null;
+function loadTesseractOcrScript() {
+  if (typeof window.Tesseract !== 'undefined') return Promise.resolve(window.Tesseract);
+  if (_tesseractLoaderPromise) return _tesseractLoaderPromise;
+  _tesseractLoaderPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    s.async = true;
+    s.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error('Tesseract no disponible')));
+    s.onerror = () => reject(new Error('No se pudo cargar el lector óptico OCR (verifica tu conexión a internet).'));
+    document.head.appendChild(s);
+  });
+  return _tesseractLoaderPromise;
+}
+
+function getPhotoPurchaseMarginConfig() {
+  const pctRaw = parseFloat(document.getElementById('pp-margin-pct')?.value || '30');
+  const marginPct = Math.min(90, Math.max(1, isNaN(pctRaw) ? 30 : pctRaw));
+  const mode = document.getElementById('pp-margin-mode')?.value || 'NETO';
+  return { marginPct, mode };
+}
+
+function calcSuggestedPriceFromCost(unitCost, marginPct = 30, mode = 'NETO') {
+  const c = Math.max(0, Number(unitCost) || 0);
+  if (c <= 0) return 0;
+  if (mode === 'RECARGO') {
+    return Math.round(c * (1 + marginPct / 100) * 100) / 100;
+  }
+  // Ganancia neta real sobre precio de venta: Precio = Costo / (1 - margen)
+  const denom = Math.max(0.05, 1 - marginPct / 100);
+  return Math.round((c / denom) * 100) / 100;
+}
+
+function getPhotoPurchaseRowMetrics(row) {
+  const { marginPct, mode } = getPhotoPurchaseMarginConfig();
+  const prod = row.accion === 'EXISTENTE' && row.producto_id
+    ? (sysState.products || []).find((p) => Number(p.id) === Number(row.producto_id))
+    : null;
+  const unitsPerBox = prod
+    ? Math.max(1, Number((prod.inventario && prod.inventario.unidades_por_caja) || prod.unidades_por_caja || ((prod.unidades_por_blister || 1) * (prod.blisters_por_caja || 1)) || 1))
+    : (row.presentacion === 'Tabletas' ? Math.max(1, parseInt(row.unidades_por_caja, 10) || 100) : 1);
+
+  const qty = Math.max(1, parseInt(row.cantidad, 10) || 1);
+  const totalUnits = row.unidad_compra === 'CAJAS' ? qty * unitsPerBox : qty;
+  const rawCost = Math.max(0, parseFloat(row.costo_valor) || 0);
+  const unitCost = row.modo_costo === 'TOTAL'
+    ? (totalUnits > 0 ? Math.round((rawCost / totalUnits) * 10000) / 10000 : 0)
+    : rawCost;
+  const totalCost = Math.round(unitCost * totalUnits * 100) / 100;
+
+  const suggestedPrice = calcSuggestedPriceFromCost(unitCost, marginPct, mode);
+  const finalPrice = row.precio_manual !== null && row.precio_manual !== '' && !isNaN(parseFloat(row.precio_manual))
+    ? Math.max(0, parseFloat(row.precio_manual))
+    : suggestedPrice;
+
+  const currentPrice = prod ? Number(prod.precio_base || 0) : 0;
+  const currentStock = prod ? Number((prod.inventario && prod.inventario.stock_total_unidades) || 0) : 0;
+  const effectiveSalePrice = row.accion === 'EXISTENTE' && !row.aplicar_precio && currentPrice > 0 ? currentPrice : finalPrice;
+
+  const netProfitUnit = unitCost > 0 ? Math.round((effectiveSalePrice - unitCost) * 100) / 100 : 0;
+  const netProfitTotal = Math.round(netProfitUnit * totalUnits * 100) / 100;
+  const totalSale = Math.round(effectiveSalePrice * totalUnits * 100) / 100;
+  const realNetMarginPct = effectiveSalePrice > 0 && unitCost > 0
+    ? Math.round(((effectiveSalePrice - unitCost) / effectiveSalePrice) * 1000) / 10
+    : 0;
+
+  return {
+    prod,
+    unitsPerBox,
+    qty,
+    totalUnits,
+    unitCost,
+    totalCost,
+    suggestedPrice,
+    finalPrice,
+    effectiveSalePrice,
+    currentPrice,
+    currentStock,
+    netProfitUnit,
+    netProfitTotal,
+    totalSale,
+    realNetMarginPct,
+    marginPct,
+    mode,
+  };
+}
+
+function openPhotoPurchasePage() {
+  const modal = document.getElementById('photo-purchase-modal');
+  if (!modal) return;
+
+  photoPurchaseState.rows = [];
+  photoPurchaseState.nextRowId = 1;
+  photoPurchaseState.imageDataUrl = '';
+  photoPurchaseState.zoom = 1;
+  photoPurchaseState.rotation = 0;
+  photoPurchaseState.ocrBusy = false;
+
+  const fileInp = document.getElementById('pp-photo-input');
+  if (fileInp) fileInp.value = '';
+  const supInp = document.getElementById('pp-supplier');
+  if (supInp) supInp.value = '';
+  const refInp = document.getElementById('pp-invoice-ref');
+  if (refInp) refInp.value = '';
+  const rawTxt = document.getElementById('pp-ocr-raw-text');
+  if (rawTxt) rawTxt.value = '';
+
+  document.getElementById('pp-dropzone')?.classList.remove('hidden');
+  document.getElementById('pp-photo-preview-wrap')?.classList.add('hidden');
+  document.getElementById('pp-ocr-progress-wrap')?.classList.add('hidden');
+  document.getElementById('pp-workspace-body')?.classList.remove('hidden');
+  document.getElementById('pp-footer-bar')?.classList.remove('hidden');
+  document.getElementById('pp-result-screen')?.classList.add('hidden');
+
+  const badge = document.getElementById('pp-ocr-badge');
+  if (badge) {
+    badge.textContent = 'Sin foto';
+    badge.className = 'px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold';
+  }
+
+  // Inicia con 1 renglón vacío listo para llenar o ser reemplazado por la foto OCR
+  addPhotoPurchaseRow({ nombre_comercial: '', cantidad: 10, costo_valor: 0 });
+
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closePhotoPurchasePage() {
+  const modal = document.getElementById('photo-purchase-modal');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function resetPhotoPurchaseForNext() {
+  openPhotoPurchasePage();
+}
+
+function handlePhotoPurchaseFile(event) {
+  const file = event && event.target && event.target.files ? event.target.files[0] : null;
+  if (!file) return;
+  loadPhotoPurchaseImageFile(file);
+}
+
+function loadPhotoPurchaseImageFile(file) {
+  if (!file || !file.type || !file.type.startsWith('image/')) {
+    showToast('Seleccione un archivo de imagen válido (JPG, PNG, etc.).', 'error');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    photoPurchaseState.imageDataUrl = e.target.result;
+    photoPurchaseState.zoom = 1;
+    photoPurchaseState.rotation = 0;
+
+    const img = document.getElementById('pp-photo-img');
+    if (img) {
+      img.src = photoPurchaseState.imageDataUrl;
+      img.style.transform = 'scale(1) rotate(0deg)';
+    }
+    document.getElementById('pp-dropzone')?.classList.add('hidden');
+    document.getElementById('pp-photo-preview-wrap')?.classList.remove('hidden');
+
+    const badge = document.getElementById('pp-ocr-badge');
+    if (badge) {
+      badge.textContent = 'Foto cargada • Leyendo...';
+      badge.className = 'px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold';
+    }
+    runPhotoPurchaseOcr();
+  };
+  reader.readAsDataURL(file);
+}
+
+function adjustPhotoPurchaseZoom(delta) {
+  photoPurchaseState.zoom = Math.min(3, Math.max(0.5, photoPurchaseState.zoom + delta));
+  const img = document.getElementById('pp-photo-img');
+  if (img) img.style.transform = `scale(${photoPurchaseState.zoom}) rotate(${photoPurchaseState.rotation}deg)`;
+}
+
+function rotatePhotoPurchaseImg() {
+  photoPurchaseState.rotation = (photoPurchaseState.rotation + 90) % 360;
+  const img = document.getElementById('pp-photo-img');
+  if (img) img.style.transform = `scale(${photoPurchaseState.zoom}) rotate(${photoPurchaseState.rotation}deg)`;
+}
+
+function normInvoiceText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function findBestMatchingInventoryProduct(rawName) {
+  const q = normInvoiceText(rawName);
+  if (!q || q.length < 3) return null;
+  const tokens = q.split(' ').filter((t) => t.length >= 3);
+  if (!tokens.length) return null;
+
+  let best = null;
+  let bestScore = 0;
+  for (const p of (sysState.products || [])) {
+    const pName = normInvoiceText(`${p.nombre_comercial || ''} ${p.principio_activo || ''} ${p.concentracion || ''}`);
+    if (!pName) continue;
+    if (pName === q || pName.startsWith(q) || q.startsWith(normInvoiceText(p.nombre_comercial || ''))) {
+      return p;
+    }
+    let hits = 0;
+    for (const tk of tokens) {
+      if (pName.includes(tk)) hits++;
+    }
+    const score = hits / Math.max(tokens.length, 1);
+    if (hits >= 1 && score > bestScore && (score >= 0.5 || tokens[0].length >= 5 && pName.includes(tokens[0]))) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  return best;
+}
+
+function parseInvoiceRawTextToItems(rawText) {
+  const lines = String(rawText || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const skipRegex = /^(rnc|ncf|itbis|sub\s*total|subtotal|total|fecha|factura|tel|telefono|direccion|cliente|vendedor|caja|efectivo|cambio|gracias|pagina|page|descuento|condicion|credito|contado|drogueria|farmacia)\b/i;
+  const parsed = [];
+
+  for (const line of lines) {
+    if (line.length < 6) continue;
+    if (skipRegex.test(line)) continue;
+    if (!/[a-zA-ZÁÉÍÓÚÑáéíóúñ]{3,}/.test(line)) continue;
+
+    // Extraer números monetarios al final de la línea
+    const moneyMatches = [...line.matchAll(/(?:RD\$|\$)?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})|\d+(?:\.\d{1,2})?)/g)];
+    if (!moneyMatches.length) continue;
+
+    // Detectar cantidad al inicio (ej. "50 Acetaminofen 500mg 250.00")
+    let qty = 1;
+    let unidadCompra = 'UNIDADES';
+    let work = line;
+
+    const leadQty = work.match(/^(\d{1,4})\s*(?:x|unds?\.?|unid\.?|u\.?|cajas?|cjas?\.?|cj\.?|frascos?|fcos?\.?)?\s+(.+)$/i);
+    if (leadQty) {
+      const qNum = parseInt(leadQty[1], 10);
+      if (qNum >= 1 && qNum <= 5000) {
+        qty = qNum;
+        if (/^(?:\d{1,4})\s*(?:cajas?|cjas?\.?|cj\.?)\b/i.test(work)) {
+          unidadCompra = 'CAJAS';
+        }
+        work = leadQty[2].trim();
+      }
+    }
+
+    // Extraer precios numéricos del resto
+    const nums = [...work.matchAll(/(?:RD\$|\$)?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})|\d+\.\d{1,2})/g)]
+      .map((m) => ({
+        raw: m[0],
+        val: parseFloat(m[1].replace(/,/g, '')),
+        idx: m.index,
+      }))
+      .filter((n) => !isNaN(n.val) && n.val > 0);
+
+    let costVal = 0;
+    let modoCosto = 'TOTAL';
+    let namePart = work;
+
+    if (nums.length >= 2) {
+      // Usualmente penúltimo = precio unitario, último = importe total
+      costVal = nums[nums.length - 1].val;
+      modoCosto = 'TOTAL';
+      namePart = work.slice(0, nums[0].idx).trim();
+    } else if (nums.length === 1) {
+      costVal = nums[0].val;
+      modoCosto = 'TOTAL';
+      namePart = work.slice(0, nums[0].idx).trim();
+    } else {
+      // Buscar entero al final como costo
+      const tailInt = work.match(/^(.*?)\s+(\d{2,6})$/);
+      if (tailInt) {
+        namePart = tailInt[1].trim();
+        costVal = parseFloat(tailInt[2]);
+        modoCosto = 'TOTAL';
+      }
+    }
+
+    namePart = namePart.replace(/^[\-\*•\.\d\s]+/, '').replace(/[\-\|]+$/, '').trim();
+    if (!namePart || namePart.length < 3 || skipRegex.test(namePart)) continue;
+    if (costVal <= 0 && qty <= 1) continue;
+
+    parsed.push({
+      nombre_comercial: namePart.slice(0, 70),
+      cantidad: qty,
+      unidad_compra: unidadCompra,
+      costo_valor: costVal,
+      modo_costo: modoCosto,
+    });
+  }
+  return parsed;
+}
+
+async function runPhotoPurchaseOcr() {
+  if (!photoPurchaseState.imageDataUrl) {
+    showToast('Primero sube una foto de la factura.', 'error');
+    return;
+  }
+  if (photoPurchaseState.ocrBusy) return;
+  photoPurchaseState.ocrBusy = true;
+
+  const progWrap = document.getElementById('pp-ocr-progress-wrap');
+  const statusEl = document.getElementById('pp-ocr-status-text');
+  const pctEl = document.getElementById('pp-ocr-pct-text');
+  const barEl = document.getElementById('pp-ocr-bar');
+  const badge = document.getElementById('pp-ocr-badge');
+
+  progWrap?.classList.remove('hidden');
+  if (statusEl) statusEl.textContent = 'Preparando lector óptico de factura (español)...';
+  if (pctEl) pctEl.textContent = '10%';
+  if (barEl) barEl.style.width = '10%';
+
+  try {
+    const Tesseract = await loadTesseractOcrScript();
+    const res = await Tesseract.recognize(photoPurchaseState.imageDataUrl, 'spa', {
+      logger: (m) => {
+        if (m && typeof m.progress === 'number') {
+          const pct = Math.max(10, Math.min(99, Math.round(m.progress * 100)));
+          if (pctEl) pctEl.textContent = `${pct}%`;
+          if (barEl) barEl.style.width = `${pct}%`;
+          if (statusEl) {
+            statusEl.textContent = m.status === 'recognizing text'
+              ? 'Leyendo medicamentos, cantidades y costos...'
+              : 'Cargando diccionario español...';
+          }
+        }
+      },
+    });
+
+    const text = (res && res.data && res.data.text) ? res.data.text.trim() : '';
+    const rawTxtEl = document.getElementById('pp-ocr-raw-text');
+    if (rawTxtEl) rawTxtEl.value = text;
+
+    const detected = parseInvoiceRawTextToItems(text);
+    if (detected.length > 0) {
+      photoPurchaseState.rows = [];
+      for (const item of detected) {
+        const match = findBestMatchingInventoryProduct(item.nombre_comercial);
+        addPhotoPurchaseRow({
+          accion: match ? 'EXISTENTE' : 'NUEVO',
+          producto_id: match ? match.id : 0,
+          nombre_comercial: match ? match.nombre_comercial : item.nombre_comercial,
+          cantidad: item.cantidad,
+          unidad_compra: item.unidad_compra,
+          costo_valor: item.costo_valor,
+          modo_costo: item.modo_costo,
+        }, false);
+      }
+      renderPhotoPurchaseRows();
+      if (badge) {
+        badge.textContent = `✅ ${detected.length} renglón(es) detectado(s)`;
+        badge.className = 'px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold';
+      }
+      showToast(`📸 Se detectaron ${detected.length} medicamento(s) en la foto. Revisa cantidades y precios sugeridos (30%) antes de subir.`, 'success');
+    } else {
+      const rawDet = document.getElementById('pp-ocr-raw-details');
+      if (rawDet) rawDet.open = true;
+      if (badge) {
+        badge.textContent = 'Foto lista • Revisar renglones';
+        badge.className = 'px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold';
+      }
+      showToast('Foto cargada. No se detectaron líneas numéricas claras; agrega los renglones mirando la foto a la izquierda.', 'info');
+    }
+  } catch (err) {
+    if (badge) {
+      badge.textContent = 'Foto lista (modo manual)';
+      badge.className = 'px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold';
+    }
+    showToast('Foto cargada para consulta visual. Puedes agregar los renglones comprados a la derecha para calcular el 30% automáticamente.', 'info');
+  } finally {
+    photoPurchaseState.ocrBusy = false;
+    progWrap?.classList.add('hidden');
+  }
+}
+
+function parsePhotoPurchaseRawText() {
+  const txt = document.getElementById('pp-ocr-raw-text')?.value || '';
+  const detected = parseInvoiceRawTextToItems(txt);
+  if (!detected.length) {
+    showToast('No se reconocieron líneas con cantidad y precio. Ejemplo: 50 Acetaminofen 500mg 250.00', 'error');
+    return;
+  }
+  photoPurchaseState.rows = [];
+  for (const item of detected) {
+    const match = findBestMatchingInventoryProduct(item.nombre_comercial);
+    addPhotoPurchaseRow({
+      accion: match ? 'EXISTENTE' : 'NUEVO',
+      producto_id: match ? match.id : 0,
+      nombre_comercial: match ? match.nombre_comercial : item.nombre_comercial,
+      cantidad: item.cantidad,
+      unidad_compra: item.unidad_compra,
+      costo_valor: item.costo_valor,
+      modo_costo: item.modo_costo,
+    }, false);
+  }
+  renderPhotoPurchaseRows();
+  showToast(`✅ ${detected.length} renglón(es) interpretado(s) con sugerencia de ganancia neta.`, 'success');
+}
+
+function addPhotoPurchaseRow(preset = {}, shouldRender = true) {
+  const defaultExp = (() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() + 18);
+    return d.toISOString().slice(0, 10);
+  })();
+
+  const hasProds = (sysState.products || []).length > 0;
+  const row = {
+    rowId: photoPurchaseState.nextRowId++,
+    selected: true,
+    accion: preset.accion || (preset.producto_id ? 'EXISTENTE' : (hasProds && !preset.nombre_comercial ? 'EXISTENTE' : 'NUEVO')),
+    producto_id: preset.producto_id || (hasProds && !preset.nombre_comercial && preset.accion !== 'NUEVO' ? sysState.products[0].id : 0),
+    nombre_comercial: preset.nombre_comercial || '',
+    presentacion: preset.presentacion || 'Tabletas',
+    unidades_por_caja: preset.unidades_por_caja || 100,
+    cantidad: preset.cantidad || 10,
+    unidad_compra: preset.unidad_compra || 'UNIDADES',
+    costo_valor: preset.costo_valor !== undefined ? preset.costo_valor : 0,
+    modo_costo: preset.modo_costo || 'TOTAL',
+    precio_manual: preset.precio_manual !== undefined ? preset.precio_manual : null,
+    aplicar_precio: preset.aplicar_precio !== undefined ? preset.aplicar_precio : true,
+    fecha_vencimiento: preset.fecha_vencimiento || defaultExp,
+  };
+  photoPurchaseState.rows.push(row);
+  if (shouldRender) renderPhotoPurchaseRows();
+}
+
+function removePhotoPurchaseRow(rowId) {
+  photoPurchaseState.rows = photoPurchaseState.rows.filter((r) => r.rowId !== rowId);
+  renderPhotoPurchaseRows();
+}
+
+function updatePhotoPurchaseRowField(rowId, field, value, fullRerender = false) {
+  const row = photoPurchaseState.rows.find((r) => r.rowId === rowId);
+  if (!row) return;
+  row[field] = value;
+
+  if (field === 'accion') {
+    if (value === 'EXISTENTE' && !row.producto_id && (sysState.products || []).length) {
+      row.producto_id = sysState.products[0].id;
+    }
+    row.precio_manual = null;
+    fullRerender = true;
+  }
+  if (field === 'producto_id') {
+    row.producto_id = parseInt(value, 10) || 0;
+    const p = (sysState.products || []).find((x) => Number(x.id) === row.producto_id);
+    if (p) row.nombre_comercial = p.nombre_comercial;
+    row.precio_manual = null;
+    fullRerender = true;
+  }
+  if (field === 'costo_valor' || field === 'modo_costo' || field === 'cantidad' || field === 'unidad_compra') {
+    // Recalcular automáticamente la sugerencia de precio del 30% cuando cambia el costo o la cantidad
+    row.precio_manual = null;
+  }
+  if (fullRerender) {
+    renderPhotoPurchaseRows();
+  } else {
+    refreshPhotoPurchaseRowInlineMetrics(rowId);
+    updatePhotoPurchaseTotalsBanner();
+  }
+}
+
+function applySuggestedPriceToPhotoRow(rowId) {
+  const row = photoPurchaseState.rows.find((r) => r.rowId === rowId);
+  if (!row) return;
+  row.precio_manual = null;
+  row.aplicar_precio = true;
+  renderPhotoPurchaseRows();
+}
+
+function applySuggestedPricesToAllPhotoRows() {
+  for (const r of photoPurchaseState.rows) {
+    r.precio_manual = null;
+    r.aplicar_precio = true;
+  }
+  renderPhotoPurchaseRows();
+  const { marginPct } = getPhotoPurchaseMarginConfig();
+  showToast(`✨ Precio sugerido (${marginPct}% ganancia neta) aplicado a todos los medicamentos.`, 'success');
+}
+
+function recalcAllPhotoPurchaseRows() {
+  for (const r of photoPurchaseState.rows) {
+    r.precio_manual = null;
+  }
+  renderPhotoPurchaseRows();
+}
+
+function refreshPhotoPurchaseRowInlineMetrics(rowId) {
+  const row = photoPurchaseState.rows.find((r) => r.rowId === rowId);
+  if (!row) return;
+  const m = getPhotoPurchaseRowMetrics(row);
+
+  const stockEl = document.getElementById(`pp-row-stock-${rowId}`);
+  if (stockEl) {
+    stockEl.textContent = row.accion === 'EXISTENTE'
+      ? `Stock: ${m.currentStock} → ${m.currentStock + m.totalUnits} (+${m.totalUnits} unid.)`
+      : `Nuevo ingreso: +${m.totalUnits} unid.`;
+  }
+  const unitCostEl = document.getElementById(`pp-row-ucost-${rowId}`);
+  if (unitCostEl) {
+    unitCostEl.textContent = `Costo c/u: ${formatRD(m.unitCost)}`;
+  }
+  const sugEl = document.getElementById(`pp-row-sug-${rowId}`);
+  if (sugEl) {
+    sugEl.textContent = `Sugerido (${m.marginPct}%): ${formatRD(m.suggestedPrice)}`;
+  }
+  const priceInp = document.getElementById(`pp-row-price-${rowId}`);
+  if (priceInp && row.precio_manual === null) {
+    priceInp.value = m.suggestedPrice > 0 ? m.suggestedPrice.toFixed(2) : '';
+  }
+  const profitEl = document.getElementById(`pp-row-profit-${rowId}`);
+  if (profitEl) {
+    profitEl.innerHTML =
+      `<span class="font-black text-emerald-700">+${formatRD(m.netProfitUnit)} / unid.</span>` +
+      `<span class="block text-[10px] font-bold text-emerald-800">Lote: +${formatRD(m.netProfitTotal)} (${m.realNetMarginPct.toFixed(1)}% neto)</span>`;
+  }
+}
+
+function updatePhotoPurchaseTotalsBanner() {
+  const { marginPct } = getPhotoPurchaseMarginConfig();
+  let existingCount = 0;
+  let newCount = 0;
+  let totalUnits = 0;
+  let totalCost = 0;
+  let totalProfit = 0;
+  let totalSale = 0;
+
+  for (const row of photoPurchaseState.rows) {
+    if (!row.selected) continue;
+    const m = getPhotoPurchaseRowMetrics(row);
+    if (row.accion === 'EXISTENTE' && row.producto_id) existingCount++;
+    else if (String(row.nombre_comercial || '').trim()) newCount++;
+    else continue;
+
+    totalUnits += m.totalUnits;
+    totalCost += m.totalCost;
+    totalProfit += m.netProfitTotal;
+    totalSale += m.totalSale;
+  }
+
+  const totalCount = existingCount + newCount;
+  const sumCount = document.getElementById('pp-sum-count');
+  const sumSplit = document.getElementById('pp-sum-split');
+  const sumUnits = document.getElementById('pp-sum-units');
+  const sumCost = document.getElementById('pp-sum-cost');
+  const sumProfit = document.getElementById('pp-sum-profit');
+  const sumSale = document.getElementById('pp-sum-sale-total');
+  const sumPct = document.getElementById('pp-sum-pct-label');
+  const footerNotice = document.getElementById('pp-footer-notice');
+
+  if (sumCount) sumCount.textContent = String(totalCount);
+  if (sumSplit) sumSplit.textContent = `${existingCount} existentes • ${newCount} nuevos`;
+  if (sumUnits) sumUnits.textContent = `+${totalUnits} unid.`;
+  if (sumCost) sumCost.textContent = formatRD(totalCost);
+  if (sumProfit) sumProfit.textContent = `+${formatRD(totalProfit)}`;
+  if (sumSale) sumSale.textContent = `Venta est.: ${formatRD(totalSale)}`;
+  if (sumPct) sumPct.textContent = `${marginPct}%`;
+
+  if (footerNotice) {
+    if (totalCount > 0) {
+      footerNotice.innerHTML =
+        `📦 Se subirán al sistema <strong class="text-teal-800">${totalCount} medicamento(s)</strong> (<strong class="text-teal-700">+${totalUnits} unidades</strong>) • ` +
+        `Ganancia neta proyectada (${marginPct}%): <strong class="text-emerald-700">+${formatRD(totalProfit)}</strong>`;
+    } else {
+      footerNotice.textContent = 'Agrega o completa al menos un medicamento para subir la compra al inventario.';
+    }
+  }
+}
+
+function renderPhotoPurchaseRows() {
+  const container = document.getElementById('pp-rows-container');
+  if (!container) return;
+
+  if (!photoPurchaseState.rows.length) {
+    container.innerHTML = `
+      <div class="p-8 text-center border-2 border-dashed border-slate-200 rounded-2xl text-slate-500 text-xs space-y-2">
+        <p class="font-bold">No hay renglones de compra todavía.</p>
+        <p>Sube una foto de la factura a la izquierda o pulsa <strong>"➕ Agregar Renglón"</strong> para añadir medicamentos manualmente.</p>
+      </div>
+    `;
+    updatePhotoPurchaseTotalsBanner();
+    return;
+  }
+
+  const products = sysState.products || [];
+  container.innerHTML = photoPurchaseState.rows.map((row, idx) => {
+    const m = getPhotoPurchaseRowMetrics(row);
+    const prodOptions = products.map((p) => {
+      const sel = Number(p.id) === Number(row.producto_id) ? 'selected' : '';
+      const st = (p.inventario && p.inventario.stock_total_unidades) || 0;
+      return `<option value="${p.id}" ${sel}>${escapeBarcodeXml(p.nombre_comercial)} (Stock: ${st} • ${formatRD(p.precio_base || 0)})</option>`;
+    }).join('');
+
+    const presOptions = PHOTO_PURCHASE_PRESENTATIONS.map((pr) =>
+      `<option value="${pr}" ${row.presentacion === pr ? 'selected' : ''}>${pr}</option>`
+    ).join('');
+
+    const priceAlertBadge = row.accion === 'EXISTENTE' && m.suggestedPrice > 0 && m.currentPrice > 0
+      ? (m.suggestedPrice > m.currentPrice + 0.01
+        ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">Actual: ${formatRD(m.currentPrice)} ↑ Sube</span>`
+        : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-bold">Actual: ${formatRD(m.currentPrice)}</span>`)
+      : '';
+
+    return `
+      <div class="p-3 rounded-2xl border ${row.selected ? 'border-slate-200 bg-slate-50/60' : 'border-slate-200 bg-slate-100/60 opacity-60'} space-y-2.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <input type="checkbox" ${row.selected ? 'checked' : ''} onchange="updatePhotoPurchaseRowField(${row.rowId}, 'selected', this.checked, true)" class="rounded text-teal-600 w-4 h-4 cursor-pointer" />
+            <span class="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-black">#${idx + 1}</span>
+            <select onchange="updatePhotoPurchaseRowField(${row.rowId}, 'accion', this.value, true)" class="px-2 py-1 rounded-lg border border-slate-300 bg-white font-extrabold text-[11px] text-slate-800 cursor-pointer">
+              <option value="EXISTENTE" ${row.accion === 'EXISTENTE' ? 'selected' : ''} ${products.length ? '' : 'disabled'}>🔄 Sumar a Existente</option>
+              <option value="NUEVO" ${row.accion === 'NUEVO' ? 'selected' : ''}>✨ Crear Medicamento Nuevo</option>
+            </select>
+            <span id="pp-row-stock-${row.rowId}" class="px-2 py-0.5 rounded-lg bg-teal-100 text-teal-900 font-extrabold text-[10px]">
+              ${row.accion === 'EXISTENTE' ? `Stock: ${m.currentStock} → ${m.currentStock + m.totalUnits} (+${m.totalUnits} unid.)` : `Nuevo ingreso: +${m.totalUnits} unid.`}
+            </span>
+          </div>
+          <button type="button" onclick="removePhotoPurchaseRow(${row.rowId})" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold text-[11px] cursor-pointer" title="Quitar renglón">✕ Quitar</button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+          <!-- Producto -->
+          <div class="md:col-span-4 space-y-1">
+            ${row.accion === 'EXISTENTE' ? `
+              <label class="block text-[10px] font-bold text-slate-600">Medicamento del Inventario *</label>
+              <select onchange="updatePhotoPurchaseRowField(${row.rowId}, 'producto_id', this.value, true)" class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white font-bold text-xs">
+                ${prodOptions || '<option value="0">Sin productos creados</option>'}
+              </select>
+            ` : `
+              <label class="block text-[10px] font-bold text-slate-600">Nombre del Nuevo Medicamento *</label>
+              <input type="text" value="${escapeBarcodeXml(row.nombre_comercial)}" oninput="updatePhotoPurchaseRowField(${row.rowId}, 'nombre_comercial', this.value, false)" placeholder="Ej. Amoxicilina 500mg" class="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white font-bold text-xs" />
+              <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+                <select onchange="updatePhotoPurchaseRowField(${row.rowId}, 'presentacion', this.value, true)" class="px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold text-[11px]">${presOptions}</select>
+                <input type="date" value="${escapeBarcodeXml(row.fecha_vencimiento)}" onchange="updatePhotoPurchaseRowField(${row.rowId}, 'fecha_vencimiento', this.value, false)" class="px-2 py-1 rounded-lg border border-slate-300 bg-white font-mono text-[11px]" title="Fecha de vencimiento" />
+              </div>
+            `}
+          </div>
+
+          <!-- Cantidad -->
+          <div class="md:col-span-2">
+            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Cantidad Comprada *</label>
+            <div class="flex gap-1">
+              <input type="number" min="1" value="${row.cantidad}" oninput="updatePhotoPurchaseRowField(${row.rowId}, 'cantidad', this.value, false)" class="w-16 px-2 py-1.5 rounded-xl border border-slate-300 bg-white font-mono font-extrabold text-xs text-center" />
+              <select onchange="updatePhotoPurchaseRowField(${row.rowId}, 'unidad_compra', this.value, true)" class="flex-1 px-1.5 py-1.5 rounded-xl border border-slate-300 bg-white font-bold text-[11px]">
+                <option value="UNIDADES" ${row.unidad_compra === 'UNIDADES' ? 'selected' : ''}>Unid.</option>
+                <option value="CAJAS" ${row.unidad_compra === 'CAJAS' ? 'selected' : ''}>Cajas (${m.unitsPerBox})</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Costo de Compra -->
+          <div class="md:col-span-2">
+            <div class="flex items-center justify-between mb-0.5">
+              <label class="text-[10px] font-bold text-slate-600">Costo Compra (RD$)</label>
+              <select onchange="updatePhotoPurchaseRowField(${row.rowId}, 'modo_costo', this.value, false)" class="text-[9px] font-extrabold text-teal-800 bg-teal-50 rounded px-1 py-0.5 border border-teal-200 cursor-pointer">
+                <option value="TOTAL" ${row.modo_costo === 'TOTAL' ? 'selected' : ''}>Total</option>
+                <option value="UNIT" ${row.modo_costo === 'UNIT' ? 'selected' : ''}>c/u</option>
+              </select>
+            </div>
+            <input type="number" step="0.01" min="0" value="${row.costo_valor || ''}" placeholder="0.00" oninput="updatePhotoPurchaseRowField(${row.rowId}, 'costo_valor', this.value, false)" class="w-full px-2.5 py-1.5 rounded-xl border border-amber-300 bg-white font-mono font-extrabold text-xs" />
+            <p id="pp-row-ucost-${row.rowId}" class="text-[10px] font-semibold text-slate-500 mt-0.5">Costo c/u: ${formatRD(m.unitCost)}</p>
+          </div>
+
+          <!-- Precio Sugerido y Nuevo Precio -->
+          <div class="md:col-span-2">
+            <div class="flex items-center justify-between gap-1 mb-0.5">
+              <span id="pp-row-sug-${row.rowId}" class="text-[10px] font-extrabold text-teal-800">Sugerido (${m.marginPct}%): ${formatRD(m.suggestedPrice)}</span>
+            </div>
+            <input id="pp-row-price-${row.rowId}" type="number" step="0.01" min="0" value="${m.finalPrice > 0 ? m.finalPrice.toFixed(2) : ''}" placeholder="0.00" oninput="updatePhotoPurchaseRowField(${row.rowId}, 'precio_manual', this.value, false)" class="w-full px-2.5 py-1.5 rounded-xl border-2 border-emerald-400 bg-white font-mono font-black text-xs text-slate-900" />
+            <div class="flex items-center justify-between gap-1 mt-0.5">
+              ${priceAlertBadge}
+              ${row.accion === 'EXISTENTE' ? `
+                <label class="inline-flex items-center gap-1 text-[9px] font-bold text-slate-600 cursor-pointer">
+                  <input type="checkbox" ${row.aplicar_precio ? 'checked' : ''} onchange="updatePhotoPurchaseRowField(${row.rowId}, 'aplicar_precio', this.checked, false)" class="rounded text-teal-600" />
+                  <span>Aplicar precio</span>
+                </label>
+              ` : `<button type="button" onclick="applySuggestedPriceToPhotoRow(${row.rowId})" class="text-[9px] font-extrabold text-teal-700 hover:underline cursor-pointer">Usar sugerido</button>`}
+            </div>
+          </div>
+
+          <!-- Ganancia Neta 30% -->
+          <div class="md:col-span-2 p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-right">
+            <p class="text-[9px] font-extrabold uppercase text-emerald-800">Ganancia Neta</p>
+            <div id="pp-row-profit-${row.rowId}" class="text-xs leading-tight mt-0.5">
+              <span class="font-black text-emerald-700">+${formatRD(m.netProfitUnit)} / unid.</span>
+              <span class="block text-[10px] font-bold text-emerald-800">Lote: +${formatRD(m.netProfitTotal)} (${m.realNetMarginPct.toFixed(1)}% neto)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  updatePhotoPurchaseTotalsBanner();
+}
+
+async function submitPhotoPurchaseBatch() {
+  const fid = sysState.authenticatedPharmacy ? sysState.authenticatedPharmacy.id : 1;
+  const supplier = (document.getElementById('pp-supplier')?.value || '').trim();
+  const invoiceRef = (document.getElementById('pp-invoice-ref')?.value || '').trim();
+
+  const itemsPayload = [];
+  for (const row of photoPurchaseState.rows) {
+    if (!row.selected) continue;
+    const m = getPhotoPurchaseRowMetrics(row);
+    if (row.accion === 'EXISTENTE') {
+      if (!row.producto_id) continue;
+      itemsPayload.push({
+        accion: 'EXISTENTE',
+        producto_id: row.producto_id,
+        cantidad_unidades: m.totalUnits,
+        costo_unitario: m.unitCost,
+        precio_nuevo: m.finalPrice,
+        aplicar_precio: !!row.aplicar_precio,
+        fecha_vencimiento: row.fecha_vencimiento || '',
+      });
+    } else {
+      const name = String(row.nombre_comercial || '').trim();
+      if (!name) continue;
+      itemsPayload.push({
+        accion: 'NUEVO',
+        nombre_comercial: name,
+        principio_activo: name,
+        presentacion: row.presentacion || 'Tabletas',
+        unidades_por_blister: row.presentacion === 'Tabletas' ? 10 : 1,
+        unidades_por_caja: row.presentacion === 'Tabletas' ? (parseInt(row.unidades_por_caja, 10) || 100) : 1,
+        cantidad_unidades: m.totalUnits,
+        costo_unitario: m.unitCost,
+        precio_nuevo: m.finalPrice > 0 ? m.finalPrice : (m.suggestedPrice > 0 ? m.suggestedPrice : 10),
+        fecha_vencimiento: row.fecha_vencimiento || '',
+      });
+    }
+  }
+
+  if (!itemsPayload.length) {
+    showToast('Agrega o completa al menos un medicamento válido para subir al sistema.', 'error');
+    return;
+  }
+
+  const btn = document.getElementById('pp-submit-btn');
+  const prevHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>⏳</span> <span>Subiendo compra al inventario...</span>';
+  }
+
+  try {
+    const res = await fetch('/api/inventory/photo-purchase-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        farmacia_id: fid,
+        proveedor: supplier,
+        numero_factura: invoiceRef,
+        items: itemsPayload,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showToast(data.error || 'No se pudo subir la compra al inventario.', 'error');
+      return;
+    }
+
+    await refreshPharmacyWorkspace();
+
+    // Mostrar pantalla de resumen final confirmado
+    document.getElementById('pp-workspace-body')?.classList.add('hidden');
+    document.getElementById('pp-footer-bar')?.classList.add('hidden');
+    document.getElementById('pp-result-screen')?.classList.remove('hidden');
+
+    const sub = document.getElementById('pp-result-subtitle');
+    if (sub) {
+      sub.textContent = `Proveedor: ${data.proveedor}${data.numero_factura ? ` • Factura ${data.numero_factura}` : ''} • ${data.total_productos_procesados} producto(s) procesado(s).`;
+    }
+    const cards = document.getElementById('pp-result-summary-cards');
+    if (cards) {
+      cards.innerHTML = `
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <p class="text-[10px] font-bold uppercase text-slate-500">Productos Procesados</p>
+          <p class="text-lg font-black text-slate-900">${data.total_productos_procesados}</p>
+          <p class="text-[10px] text-slate-500">${data.total_actualizados} sumados • ${data.total_creados} nuevos</p>
+        </div>
+        <div class="p-3 rounded-2xl bg-teal-50 border border-teal-200">
+          <p class="text-[10px] font-bold uppercase text-teal-800">Unidades Agregadas</p>
+          <p class="text-lg font-black text-teal-900">+${data.total_unidades_agregadas}</p>
+        </div>
+        <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+          <p class="text-[10px] font-bold uppercase text-amber-900">Inversión Total</p>
+          <p class="text-lg font-black text-amber-950">${formatRD(data.inversion_total)}</p>
+        </div>
+        <div class="p-3 rounded-2xl bg-emerald-50 border-2 border-emerald-300">
+          <p class="text-[10px] font-extrabold uppercase text-emerald-900">Ganancia Neta Proyectada</p>
+          <p class="text-lg font-black text-emerald-700">+${formatRD(data.ganancia_neta_total)}</p>
+        </div>
+      `;
+    }
+    const listEl = document.getElementById('pp-result-list');
+    if (listEl) {
+      const allLines = [
+        ...(data.actualizados || []).map((a) => `
+          <div class="p-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-extrabold uppercase">Stock Sumado</span>
+              <strong class="ml-1.5 text-slate-900">${escapeBarcodeXml(a.nombre_comercial)}</strong>
+              <p class="text-[11px] text-slate-500 mt-0.5">Stock: ${a.stock_anterior} → <strong>${a.stock_nuevo}</strong> (+${a.unidades_agregadas} unid.) • Precio: ${formatRD(a.precio_anterior)} → <strong>${formatRD(a.precio_nuevo)}</strong></p>
+            </div>
+            <div class="text-right font-extrabold text-emerald-700">+${formatRD(a.ganancia_neta_total)} neto</div>
+          </div>
+        `),
+        ...(data.creados || []).map((c) => `
+          <div class="p-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-extrabold uppercase">Nuevo Creado</span>
+              <strong class="ml-1.5 text-slate-900">${escapeBarcodeXml(c.nombre_comercial)}</strong>
+              <p class="text-[11px] text-slate-500 mt-0.5">Stock inicial: <strong>+${c.unidades_agregadas} unid.</strong> • Precio nuevo: <strong>${formatRD(c.precio_nuevo)}</strong> • Código: <span class="font-mono">${escapeBarcodeXml(c.codigo_barras || '')}</span></p>
+            </div>
+            <div class="text-right font-extrabold text-emerald-700">+${formatRD(c.ganancia_neta_total)} neto</div>
+          </div>
+        `),
+      ];
+      listEl.innerHTML = allLines.join('');
+    }
+    showToast(`✅ ¡${data.total_productos_procesados} medicamento(s) (+${data.total_unidades_agregadas} unid.) subidos al inventario!`, 'success');
+  } catch (err) {
+    showToast('Error de conexión al subir la compra al inventario.', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = prevHtml;
+    }
+  }
+}
+
+// Pegar foto de factura directamente con Ctrl+V cuando la página está abierta
+document.addEventListener('paste', (ev) => {
+  const modal = document.getElementById('photo-purchase-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  const items = ev.clipboardData && ev.clipboardData.items ? ev.clipboardData.items : [];
+  for (const it of items) {
+    if (it.type && it.type.startsWith('image/')) {
+      const file = it.getAsFile();
+      if (file) {
+        ev.preventDefault();
+        loadPhotoPurchaseImageFile(file);
+        break;
+      }
+    }
+  }
+});
