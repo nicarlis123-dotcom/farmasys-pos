@@ -2,7 +2,7 @@ services:
   - type: web
     name: farmasys-pos
     runtime: python
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install -r requirements.txt && rm -rf data/*.db data/*.db-* data/tenants/*.db respaldos/*.zip
     startCommand: python backend/server.py
     healthCheckPath: /ping
     envVars:
