@@ -1,9 +1,9 @@
 /* =========================================================================
-   FARMASYS POS — RESPALDO COMPLETO Y RESTAURACIÓN EN 1 CLIC (.zip)
-   - Descarga un ZIP completo con farmasys_master.db (farmacias, usuarios y
-     pacientes App) + todas las sucursales (tenants/*.db) + CSV para Excel.
-   - Permite restaurar cualquier respaldo .zip en 1 clic desde Configuración
-     o desde la pantalla de inicio (ideal al re-desplegar en Render/GitHub).
+   FARMASYS POS — RESPALDO Y RESTAURACIÓN AISLADA POR FARMACIA (.zip)
+   - Cada respaldo .zip contiene ÚNICAMENTE la base de datos aislada de ESTA
+     farmacia (base_datos/tenants/<esta_farmacia>.db), su ficha y sus CSV.
+   - Al restaurar, SOLO se actualiza o agrega la farmacia del respaldo:
+     NUNCA se borran ni modifican las demás farmacias registradas en el servidor.
    ========================================================================= */
 (function () {
   'use strict';
@@ -31,8 +31,26 @@
       }
     }
 
+    getCurrentPharmacyName() {
+      if (window.sysState && window.sysState.authenticatedPharmacy && window.sysState.authenticatedPharmacy.nombre) {
+        return String(window.sysState.authenticatedPharmacy.nombre);
+      }
+      try {
+        const auth = JSON.parse(sessionStorage.getItem('davalsi_sys_auth') || '{}');
+        if (auth && auth.pharmacy && auth.pharmacy.nombre) return String(auth.pharmacy.nombre);
+      } catch (e) {}
+      return '';
+    }
+
     isLoggedIn() {
       return Boolean(this.getAuthToken());
+    }
+
+    _authHeaders(extra = {}) {
+      const headers = Object.assign({}, extra);
+      const token = this.getAuthToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      return headers;
     }
 
     _ensureModal() {
@@ -62,13 +80,13 @@
 
       if (!this.isLoggedIn()) {
         this.render({
-          error: 'Inicie sesión como administrador de la farmacia para descargar respaldos o restaurar sobre una farmacia existente.',
+          error: 'Inicie sesión como administrador dentro de su farmacia para descargar o restaurar su respaldo sin afectar a las demás farmacias.',
           allowRestoreSection: true,
         });
         return;
       }
       try {
-        const res = await fetch('/api/backup/list');
+        const res = await fetch('/api/backup/list', { headers: this._authHeaders() });
         const data = await res.json();
         this.render({
           respaldos: (data && data.respaldos) || [],
@@ -90,45 +108,57 @@
       if (!modal) return;
       const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
       const restoreOnly = Boolean(opts.restoreOnly);
+      const currentName = this.getCurrentPharmacyName();
       const lista = (opts.respaldos || []).slice(0, 8).map(r => `
         <li class="flex justify-between text-xs py-1 border-b border-slate-800">
           <span class="font-mono text-slate-300">${esc(r.archivo)}</span>
           <span class="text-slate-400">${esc(r.fecha)} · ${esc(r.tamano_kb)} KB</span>
         </li>`).join('');
 
+      const scopeBanner = currentName
+        ? `🔒 <strong>Aislamiento Multi-Farmacia Activo:</strong> estás trabajando únicamente sobre <strong class="text-emerald-300">${esc(currentName)}</strong>. Subir un respaldo aquí solo actualiza esta farmacia y <strong>jamás borra ni modifica otras farmacias</strong> del servidor.`
+        : `🔒 <strong>Aislamiento Multi-Farmacia Activo:</strong> al restaurar un respaldo <code>.zip</code>, solo se carga o actualiza la farmacia contenida en ese archivo; <strong>las demás farmacias registradas permanecen 100% intactas</strong>.`;
+
       modal.innerHTML = `
         <div class="w-full max-w-2xl bg-slate-950 border-2 border-sky-500/60 rounded-3xl shadow-2xl overflow-hidden text-slate-100 max-h-[92vh] flex flex-col">
           <div class="px-5 py-4 bg-slate-900 border-b border-slate-800 flex items-center justify-between shrink-0">
             <div>
-              <div class="text-base font-black text-sky-300">${restoreOnly ? '📤 Restaurar Respaldo Completo (.zip)' : '💾 Respaldo y Restauración del Sistema'}</div>
-              <div class="text-[11px] text-slate-400">Copia 100% completa: farmacias, usuarios, pacientes App, inventario, ventas, cierres, deudores y WhatsApp.</div>
+              <div class="text-base font-black text-sky-300">${restoreOnly ? '📤 Restaurar Respaldo de Farmacia (.zip)' : '💾 Respaldo Exclusivo de Esta Farmacia'}</div>
+              <div class="text-[11px] text-slate-400">${currentName ? `Farmacia activa: ${esc(currentName)} · Copia 100% independiente de las demás sucursales.` : 'Restauración segura por farmacia: nunca elimina ni sobrescribe otras farmacias.'}</div>
             </div>
             <button type="button" onclick="if(!window.farmaBackup.isRestoring) document.getElementById('davalsi-backup-modal').classList.add('hidden')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-black text-xs cursor-pointer">✕ Cerrar</button>
           </div>
           <div class="p-5 space-y-4 overflow-y-auto">
+            <div class="p-3 rounded-2xl bg-emerald-950/40 border border-emerald-500/40 text-[11px] text-emerald-100 leading-relaxed">
+              ${scopeBanner}
+            </div>
+
             ${opts.error ? `<div class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/50 text-rose-300 text-xs font-bold">${esc(opts.error)}</div>` : ''}
 
             ${!restoreOnly ? `
               <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-300 space-y-1">
-                <div>🏛️ <strong>farmasys_master.db</strong> — tus farmacias creadas, claves de acceso y cuentas de pacientes de la App.</div>
-                <div>📦 <strong>tenants/*.db</strong> — inventario completo, ventas, cierres de caja, deudores, crónicos, alergias, recetas y WhatsApp.</div>
+                <div>📦 <strong>Base aislada de esta farmacia (.db)</strong> — inventario, ventas, cierres de caja, deudores, crónicos, alergias, recetas, usuarios y WhatsApp.</div>
+                <div>🏷️ <strong>farmacia_meta.json</strong> — ficha privada exclusiva de esta farmacia (sin datos de otras farmacias).</div>
                 <div>📊 <strong>inventario.csv</strong> y <strong>ventas_del_dia.csv</strong> — reportes listos para abrir en Excel.</div>
               </div>
               <button type="button" id="btn-davalsi-backup-download" ${opts.cargando || opts.error ? 'disabled' : ''}
                 onclick="window.farmaBackup.download()"
                 class="w-full px-5 py-3 rounded-2xl ${opts.cargando || opts.error ? 'bg-slate-800 text-slate-500 cursor-not-allowed' : 'bg-gradient-to-r from-sky-500 to-teal-500 hover:from-sky-400 hover:to-teal-400 text-slate-950 cursor-pointer'} font-black text-sm shadow-lg">
-                ${opts.cargando ? 'Cargando…' : '⬇️ Descargar Respaldo Completo Ahora (.zip)'}
+                ${opts.cargando ? 'Cargando…' : '⬇️ Descargar Respaldo de Esta Farmacia (.zip)'}
               </button>
             ` : ''}
 
-            <!-- BLOQUE DE RESTAURACIÓN EN 1 CLIC -->
+            <!-- BLOQUE DE RESTAURACIÓN SEGURA POR FARMACIA -->
             <div class="p-4 rounded-2xl bg-amber-950/30 border-2 border-amber-500/50 space-y-3">
               <div class="flex items-start gap-2.5">
                 <span class="text-xl">📤</span>
                 <div>
-                  <div class="text-xs font-black uppercase text-amber-300">Restaurar desde Archivo de Respaldo (.zip)</div>
+                  <div class="text-xs font-black uppercase text-amber-300">Restaurar Respaldo Exclusivo (.zip)</div>
                   <p class="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                    Si acabas de subir una actualización a GitHub/Render y el sistema arrancó en blanco (o quieres volver a una copia anterior), selecciona tu archivo <strong class="text-white">.zip</strong> descargado previamente y todos tus datos volverán automáticamente.
+                    Selecciona el archivo <strong class="text-white">.zip</strong> descargado desde tu farmacia.
+                    ${currentName
+                      ? `Solo se restaurarán los datos de <strong class="text-white">${esc(currentName)}</strong>; si subes por error el respaldo de otra farmacia registrada, el sistema lo bloqueará automáticamente.`
+                      : `Si la farmacia aún no existe en el servidor, se agregará sin borrar ni alterar las demás farmacias ya existentes. Si ya existe, inicia sesión dentro de ella primero para actualizarla.`}
                   </p>
                 </div>
               </div>
@@ -153,10 +183,10 @@
 
             ${!restoreOnly ? `
               <div class="text-[11px] text-slate-400">
-                🔁 <strong>Respaldo automático diario:</strong> el servidor guarda 1 copia por día en
+                🔁 <strong>Respaldo automático diario por farmacia:</strong> el servidor guarda 1 copia privada por día en
                 <span class="font-mono text-slate-300">${esc(opts.carpeta || 'farmacia-davalsi/respaldos')}</span> (últimos 14 días).
               </div>
-              ${lista ? `<div><div class="text-[10px] font-black uppercase text-slate-400 mb-1">Últimos respaldos guardados</div><ul>${lista}</ul></div>` : ''}
+              ${lista ? `<div><div class="text-[10px] font-black uppercase text-slate-400 mb-1">Últimos respaldos de esta farmacia</div><ul>${lista}</ul></div>` : ''}
             ` : ''}
           </div>
         </div>`;
@@ -166,9 +196,9 @@
       if (this.isDownloading) return;
       this.isDownloading = true;
       const btn = document.getElementById('btn-davalsi-backup-download');
-      if (btn) btn.textContent = '⏳ Generando respaldo completo…';
+      if (btn) btn.textContent = '⏳ Generando respaldo privado…';
       try {
-        const res = await fetch('/api/backup/download');
+        const res = await fetch('/api/backup/download', { headers: this._authHeaders() });
         if (!res.ok) {
           let msg = 'No se pudo generar el respaldo.';
           try { msg = (await res.json()).error || msg; } catch (e) {}
@@ -177,7 +207,7 @@
         const blob = await res.blob();
         const cd = res.headers.get('Content-Disposition') || '';
         const m = cd.match(/filename="([^"]+)"/);
-        const filename = m ? m[1] : `Respaldo_Completo_FarmaSys_${new Date().toISOString().slice(0, 10)}.zip`;
+        const filename = m ? m[1] : `Respaldo_Farmacia_${new Date().toISOString().slice(0, 10)}.zip`;
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -190,12 +220,12 @@
         const nProd = res.headers.get('X-Backup-Productos') || '0';
         const nVentas = res.headers.get('X-Backup-Ventas-Hoy') || '0';
         if (typeof window.showToast === 'function') {
-          window.showToast(`💾 Respaldo completo descargado (${nProd} productos, ${nVentas} ventas de hoy).`);
+          window.showToast(`💾 Respaldo exclusivo de tu farmacia descargado (${nProd} productos, ${nVentas} ventas de hoy).`);
         }
         this.openModal();
       } catch (e) {
         alert(e.message || 'Error al descargar el respaldo.');
-        if (btn) btn.textContent = '⬇️ Descargar Respaldo Completo Ahora (.zip)';
+        if (btn) btn.textContent = '⬇️ Descargar Respaldo de Esta Farmacia (.zip)';
       } finally {
         this.isDownloading = false;
       }
@@ -223,7 +253,12 @@
         return;
       }
 
-      if (!confirm(`¿Deseas restaurar el sistema completo desde "${file.name}"?\n\nEsto recuperará tus farmacias, usuarios, inventario, ventas, deudores y clientes de la App tal como estaban en ese respaldo.`)) {
+      const currentName = this.getCurrentPharmacyName();
+      const confirmMsg = currentName
+        ? `¿Deseas restaurar ÚNICAMENTE la farmacia "${currentName}" desde "${file.name}"?\n\nLas demás farmacias registradas en el servidor permanecerán 100% intactas y no serán modificadas.`
+        : `¿Deseas restaurar la farmacia contenida en "${file.name}"?\n\nLas demás farmacias registradas en el servidor permanecerán 100% intactas y no serán borradas.`;
+
+      if (!confirm(confirmMsg)) {
         return;
       }
 
@@ -234,17 +269,13 @@
       }
       if (statusEl) {
         statusEl.className = 'text-xs font-bold rounded-xl p-2.5 bg-sky-950/60 border border-sky-500/50 text-sky-200';
-        statusEl.textContent = '⏳ Subiendo y validando integridad de las bases de datos…';
+        statusEl.textContent = '⏳ Subiendo y validando integridad de la base de datos de esta farmacia…';
       }
 
       try {
-        const headers = { 'Content-Type': 'application/zip' };
-        const token = this.getAuthToken();
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
         const res = await fetch('/api/backup/restore', {
           method: 'POST',
-          headers,
+          headers: this._authHeaders({ 'Content-Type': 'application/zip' }),
           body: file,
         });
         const data = await res.json();
@@ -259,7 +290,6 @@
         if (typeof window.showToast === 'function') {
           window.showToast(`✅ ${data.message}`, 'success');
         }
-        // Limpiar sesión previa para que cargue el directorio de farmacias restaurado limpiamente
         try { sessionStorage.removeItem('davalsi_sys_auth'); } catch (e) {}
         setTimeout(() => {
           window.location.href = '/sistema';

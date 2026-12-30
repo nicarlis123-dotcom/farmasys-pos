@@ -392,7 +392,7 @@
               onclick="if(window.farmaBackup) window.farmaBackup.openRestoreModal();"
               class="w-full py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-xs transition cursor-pointer flex items-center justify-center gap-2"
             >
-              <span>📤</span> <span>Restaurar Respaldo Completo (.zip)</span>
+              <span>📤</span> <span>Restaurar Respaldo de Farmacia (.zip)</span>
             </button>
           </div>
         </form>
@@ -2828,20 +2828,30 @@
                   💾
                 </div>
                 <div>
-                  <h2 class="text-lg font-extrabold text-slate-900">Respaldo Privado de Tu Farmacia (Backup)</h2>
+                  <h2 class="text-lg font-extrabold text-slate-900">Respaldo Privado de Tu Farmacia (Backup Aislado)</h2>
                   <p class="text-xs text-slate-500 leading-relaxed">
-                    Descarga en 1 clic una copia de seguridad exclusiva de la base de datos aislada de esta farmacia (<code>.db</code>) junto con su inventario y ventas en Excel (<code>.csv</code>).
+                    Descarga o restaura en 1 clic la base de datos <strong>exclusiva de esta farmacia</strong> (<code>.db</code>) junto con su inventario y ventas en Excel (<code>.csv</code>). <strong>Nunca borra ni afecta otras farmacias registradas.</strong>
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                id="btn-download-pharmacy-backup"
-                onclick="downloadPharmacyBackupZip()"
-                class="px-4 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer shrink-0"
-              >
-                <span>⬇️</span> <span>Descargar Respaldo (.ZIP)</span>
-              </button>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  id="btn-download-pharmacy-backup"
+                  onclick="downloadPharmacyBackupZip()"
+                  class="px-4 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer shrink-0"
+                >
+                  <span>⬇️</span> <span>Descargar Respaldo (.ZIP)</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-restore-pharmacy-backup"
+                  onclick="if(window.farmaBackup) window.farmaBackup.openRestoreModal();"
+                  class="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold text-xs shadow flex items-center gap-2 cursor-pointer shrink-0"
+                >
+                  <span>📤</span> <span>Restaurar Solo Esta Farmacia</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -6464,7 +6474,7 @@
 
   <script src="/sistema_farmacia.js?v=37"></script>
   <script src="/keep_alive_render.js"></script>
-  <script src="/farma_backup.js?v=3"></script>
+  <script src="/farma_backup.js?v=4"></script>
   <!-- MODAL: COMPARTIR LINK DIRECTO Y CÓDIGO QR DE LA FARMACIA -->
   <div id="pharmacy-share-qr-modal" class="fixed inset-0 z-[110] bg-slate-950/80 backdrop-blur-xs hidden items-center justify-center p-4">
     <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">

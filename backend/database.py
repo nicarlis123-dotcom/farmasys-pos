@@ -12412,13 +12412,12 @@ class DatabaseManager:
 
     def create_backup_zip(self, farmacia_id: int = 1) -> Tuple[bytes, str, Dict[str, Any]]:
         """
-        Genera un respaldo COMPLETO (v2) en formato ZIP con:
-        - base_datos/farmasys_master.db (directorio de farmacias, dueños y cuentas de pacientes App)
-        - base_datos/tenants/<sucursal>.db (todas las sucursales: inventario, ventas, cierres, deudores, crónicos, recetas, WhatsApp)
-        - base_datos/farmacia_davalsi.db (si existe)
-        - manifest_backup.json (metadatos para restauración en 1 clic)
-        - inventario.csv, ventas_del_dia.csv y detalle_ventas_del_dia.csv (abren en Excel)
-        - LEEME_RESTAURAR.txt
+        Genera un respaldo PRIVADO Y AISLADO POR FARMACIA (v3) en formato ZIP:
+        - Contiene ÚNICAMENTE la base de datos aislada de ESTA farmacia (base_datos/tenants/<esta_farmacia>.db).
+        - Incluye farmacia_meta.json con la ficha exclusiva de ESTA farmacia (sin datos de otras farmacias).
+        - Incluye pacientes_app.json (fusión no destructiva en restauración).
+        - Incluye inventario.csv, ventas_del_dia.csv y detalle_ventas_del_dia.csv (abren en Excel).
+        - NUNCA incluye ni afecta otras farmacias del sistema.
         """
         import io
         import zipfile
@@ -12426,66 +12425,76 @@ class DatabaseManager:
         now = datetime.now()
         stamp = now.strftime("%Y%m%d_%H%M%S")
         src_path = self._resolve_db_path(fid)
+
+        ph_meta: Dict[str, Any] = {}
+        app_patients: List[Dict[str, Any]] = []
+        try:
+            with self._get_connection() as mconn:
+                self._ensure_service_columns(mconn)
+                row_m = mconn.execute(
+                    "SELECT * FROM farmacias_directorio WHERE id = ? LIMIT 1",
+                    (fid,),
+                ).fetchone()
+                if row_m:
+                    ph_meta = dict(row_m)
+                try:
+                    p_rows = mconn.execute("SELECT * FROM pacientes_usuarios WHERE activo = 1").fetchall()
+                    app_patients = [dict(r) for r in p_rows]
+                except Exception:
+                    app_patients = []
+        except Exception:
+            ph_meta = {}
+
+        if not ph_meta:
+            try:
+                with self._get_connection(farmacia_id=fid) as tconn:
+                    self._ensure_service_columns(tconn)
+                    frow = tconn.execute("SELECT * FROM farmacias WHERE id = ? LIMIT 1", (fid,)).fetchone()
+                    if not frow:
+                        frow = tconn.execute("SELECT * FROM farmacias LIMIT 1").fetchone()
+                    if frow:
+                        ph_meta = dict(frow)
+                        ph_meta["db_filename"] = os.path.basename(src_path)
+            except Exception:
+                pass
+
+        farmacia_nombre = str(ph_meta.get("nombre") or f"Farmacia_{fid}").strip()
+        uuid_farmacia = str(ph_meta.get("uuid_farmacia") or "").strip()
+        db_filename = str(ph_meta.get("db_filename") or os.path.basename(src_path)).strip()
+        safe_slug = re.sub(r"[^a-zA-Z0-9]+", "_", farmacia_nombre).strip("_")[:32] or f"Farmacia_{fid}"
+
         stats: Dict[str, Any] = {
             "productos": 0,
             "ventas_hoy": 0,
-            "farmacias": 0,
-            "pacientes_app": 0,
-            "db_archivo": os.path.basename(src_path),
+            "farmacias": 1,
+            "farmacia_id": fid,
+            "farmacia_nombre": farmacia_nombre,
+            "uuid_farmacia": uuid_farmacia,
+            "pacientes_app": len(app_patients),
+            "db_archivo": db_filename,
             "archivos_db": [],
         }
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            # 1. Base de datos maestra (farmacias, dueños y pacientes App)
-            if os.path.isfile(self.master_db_path):
-                zf.writestr("base_datos/farmasys_master.db", self._sqlite_snapshot_bytes(self.master_db_path))
-                stats["archivos_db"].append("base_datos/farmasys_master.db")
-                try:
-                    with self._get_connection() as mconn:
-                        r_f = mconn.execute("SELECT COUNT(*) FROM farmacias_directorio WHERE activa = 1").fetchone()
-                        stats["farmacias"] = int(r_f[0]) if r_f else 0
-                        try:
-                            r_p = mconn.execute("SELECT COUNT(*) FROM pacientes_usuarios WHERE activo = 1").fetchone()
-                            stats["pacientes_app"] = int(r_p[0]) if r_p else 0
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
+            # 1. EXCLUSIVAMENTE la base de datos aislada de ESTA farmacia
+            if os.path.isfile(src_path) and os.path.getsize(src_path) > 0:
+                arc_tenant = f"base_datos/tenants/{db_filename}"
+                zf.writestr(arc_tenant, self._sqlite_snapshot_bytes(src_path))
+                stats["archivos_db"].append(arc_tenant)
 
-            # 2. Todas las bases de datos de sucursales (tenants/*.db)
-            tenant_added = False
-            if os.path.isdir(self.tenants_dir):
-                for fname in sorted(os.listdir(self.tenants_dir)):
-                    if not fname.endswith(".db"):
-                        continue
-                    tpath = os.path.join(self.tenants_dir, fname)
-                    if os.path.isfile(tpath) and os.path.getsize(tpath) > 0:
-                        arc = f"base_datos/tenants/{fname}"
-                        zf.writestr(arc, self._sqlite_snapshot_bytes(tpath))
-                        stats["archivos_db"].append(arc)
-                        tenant_added = True
+            # 2. Metadatos exclusivos de ESTA farmacia (sin datos de otras farmacias)
+            zf.writestr("farmacia_meta.json", json.dumps(ph_meta, ensure_ascii=False, indent=2).encode("utf-8"))
 
-            # 3. Base principal / legado si existe y no estaba ya incluida
-            if os.path.isfile(self.db_path) and os.path.getsize(self.db_path) > 0:
-                arc_main = f"base_datos/{os.path.basename(self.db_path)}"
-                if arc_main not in stats["archivos_db"]:
-                    zf.writestr(arc_main, self._sqlite_snapshot_bytes(self.db_path))
-                    stats["archivos_db"].append(arc_main)
+            # 3. Cuentas de pacientes App (se fusionan sin borrar otros clientes existentes)
+            zf.writestr("pacientes_app.json", json.dumps(app_patients, ensure_ascii=False, indent=2).encode("utf-8"))
 
-            # Si el archivo resuelto de esta farmacia no estaba aún en el ZIP, incluirlo
-            if not tenant_added and os.path.isfile(src_path) and os.path.getsize(src_path) > 0:
-                arc_src = f"base_datos/{os.path.basename(src_path)}"
-                if arc_src not in stats["archivos_db"]:
-                    zf.writestr(arc_src, self._sqlite_snapshot_bytes(src_path))
-                    stats["archivos_db"].append(arc_src)
-
-            # 4. Reportes CSV legibles en Excel de la sucursal activa
+            # 4. Reportes CSV legibles en Excel de ESTA farmacia
             with self._get_connection(farmacia_id=fid) as conn:
                 try:
                     prods = conn.execute("""
                         SELECT p.id, p.codigo_barras, p.nombre_comercial, p.principio_activo, p.concentracion, p.categoria,
-                               p.laboratorio, p.lote, p.fecha_vencimiento, p.stock_total_unidades,
+                               p.laboratorio, p.fecha_vencimiento, p.stock_total_unidades,
                                COALESCE(pf.precio_costo, p.precio_base * 0.7) AS precio_costo,
                                p.precio_base, p.ubicacion_anaquel, p.activo
                         FROM productos p
@@ -12515,12 +12524,17 @@ class DatabaseManager:
                     zf.writestr("ventas_ERROR.txt", str(e))
 
             manifest = {
-                "version": 2,
+                "version": 3,
+                "alcance": "SOLO_FARMACIA",
                 "sistema": "FarmaSys POS",
                 "fecha": now.strftime("%Y-%m-%d %H:%M:%S"),
                 "farmacia_id": fid,
-                "farmacias": stats["farmacias"],
-                "pacientes_app": stats["pacientes_app"],
+                "uuid_farmacia": uuid_farmacia,
+                "farmacia_nombre": farmacia_nombre,
+                "codigo_farmacia": str(ph_meta.get("codigo") or ""),
+                "db_archivo": db_filename,
+                "farmacias": 1,
+                "pacientes_app": len(app_patients),
                 "productos": stats["productos"],
                 "ventas_hoy": stats["ventas_hoy"],
                 "archivos_db": stats["archivos_db"],
@@ -12528,18 +12542,18 @@ class DatabaseManager:
             zf.writestr("manifest_backup.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
 
             zf.writestr("LEEME_RESTAURAR.txt", (
-                "RESPALDO COMPLETO FARMASYS POS (v2)\n"
+                f"RESPALDO EXCLUSIVO DE FARMACIA — FARMASYS POS (v3)\n"
+                f"Farmacia: {farmacia_nombre} (ID #{fid})\n"
                 f"Fecha: {now.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                f"Farmacias: {stats['farmacias']} | Pacientes App: {stats['pacientes_app']}\n"
-                f"Productos (sucursal {fid}): {stats['productos']} | Ventas de hoy: {stats['ventas_hoy']}\n\n"
-                "COMO RESTAURAR EN 1 CLIC (RENDER O PC LOCAL):\n"
-                "1. Abra /sistema en el navegador.\n"
-                "2. En la pantalla inicial o en Configuracion -> Respaldo, pulse 'Restaurar Respaldo (.zip)'.\n"
-                "3. Seleccione este archivo .zip y confirme. En segundos volveran todas sus farmacias, usuarios, inventario, ventas y clientes.\n\n"
+                f"Productos: {stats['productos']} | Ventas de hoy: {stats['ventas_hoy']}\n\n"
+                "AISLAMIENTO MULTI-FARMACIA:\n"
+                "- Este respaldo contiene UNICAMENTE los datos de esta farmacia.\n"
+                "- Al restaurarlo, SOLO se actualiza o agrega esta farmacia.\n"
+                "- Las demas farmacias registradas en el servidor NUNCA se borran ni se modifican.\n\n"
                 "Los archivos .csv se pueden abrir directamente en Excel.\n"
             ))
 
-        filename = f"Respaldo_Completo_FarmaSys_{stamp}.zip"
+        filename = f"Respaldo_{safe_slug}_F{fid}_{stamp}.zip"
         return buf.getvalue(), filename, stats
 
     def _validate_and_restore_sqlite_bytes(self, db_bytes: bytes, target_path: str) -> None:
@@ -12555,7 +12569,6 @@ class DatabaseManager:
             with open(tmp_path, "wb") as f:
                 f.write(db_bytes)
 
-            # Verificar integridad SQLite antes de tocar destino
             chk_conn = sqlite3.connect(tmp_path, timeout=10.0)
             try:
                 qc = chk_conn.execute("PRAGMA quick_check").fetchone()
@@ -12579,13 +12592,174 @@ class DatabaseManager:
             except OSError:
                 pass
 
-    def restore_backup_zip(self, zip_bytes: bytes) -> Dict[str, Any]:
+    def _extract_pharmacy_row_from_sqlite_bytes(self, db_bytes: bytes) -> Dict[str, Any]:
+        """Lee la ficha de la tabla farmacias dentro de unos bytes SQLite de sucursal."""
+        import tempfile
+        fd, tmp_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            with open(tmp_path, "wb") as f:
+                f.write(db_bytes)
+            with sqlite3.connect(tmp_path, timeout=10.0) as conn:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute("SELECT * FROM farmacias ORDER BY id ASC LIMIT 1").fetchone()
+                return dict(row) if row else {}
+        except Exception:
+            return {}
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+    def _remap_tenant_farmacia_id(self, db_path: str, old_fid: int, new_fid: int) -> None:
+        """Actualiza farmacia_id dentro de un archivo .db de sucursal cuando se inserta con un nuevo ID sin colisionar."""
+        if int(old_fid) == int(new_fid):
+            return
+        with sqlite3.connect(db_path, timeout=15.0) as conn:
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            try:
+                conn.execute("UPDATE farmacias SET id = ? WHERE id = ?", (int(new_fid), int(old_fid)))
+            except Exception:
+                pass
+            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+            for tbl in tables:
+                if tbl.startswith("sqlite_"):
+                    continue
+                try:
+                    cols = [c[1] for c in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
+                    if "farmacia_id" in cols:
+                        conn.execute(f"UPDATE {tbl} SET farmacia_id = ? WHERE farmacia_id = ?", (int(new_fid), int(old_fid)))
+                except Exception:
+                    pass
+            conn.commit()
+
+    def _upsert_pharmacy_into_master_directory(
+        self, meta: Dict[str, Any], dest_id: int, dest_db_filename: str
+    ) -> None:
+        """Actualiza o inserta ÚNICAMENTE la fila de esta farmacia en farmacias_directorio sin tocar las demás."""
+        with self._get_connection() as mconn:
+            self._ensure_service_columns(mconn)
+            dir_info = mconn.execute("PRAGMA table_info(farmacias_directorio)").fetchall()
+            dir_cols = {c[1] for c in dir_info}
+            existing = mconn.execute("SELECT id FROM farmacias_directorio WHERE id = ?", (int(dest_id),)).fetchone()
+
+            base_vals = {
+                "uuid_farmacia": str(meta.get("uuid_farmacia") or str(uuid.uuid4())),
+                "codigo": str(meta.get("codigo") or f"FARMACIA-{dest_id}"),
+                "nombre": str(meta.get("nombre") or f"Farmacia #{dest_id}"),
+                "eslogan": str(meta.get("eslogan") or "Sistema de Farmacia"),
+                "ciudad_sector": str(meta.get("ciudad_sector") or ""),
+                "telefono": str(meta.get("telefono") or ""),
+                "direccion": str(meta.get("direccion") or ""),
+                "telefono_whatsapp": str(meta.get("telefono_whatsapp") or ""),
+                "wa_activo": int(meta.get("wa_activo", 1) or 0),
+                "mensaje_factura": str(meta.get("mensaje_factura") or "¡Gracias por su compra!"),
+                "usuario_admin": str(meta.get("usuario_admin") or "admin"),
+                "clave_hash": str(meta.get("clave_hash") or ""),
+                "pista_clave_demo": str(meta.get("pista_clave_demo") or ""),
+                "rnc": str(meta.get("rnc") or ""),
+                "banco_nombre": str(meta.get("banco_nombre") or ""),
+                "banco_cuenta": str(meta.get("banco_cuenta") or ""),
+                "horario": str(meta.get("horario") or "Lunes a Domingo · 9:00 AM - 10:00 PM"),
+                "db_filename": dest_db_filename,
+                "activa": 1,
+                "fecha_creacion": str(meta.get("fecha_creacion") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+                "owner_group_id": str(meta.get("owner_group_id") or ""),
+                "pago_tarjeta_activo": int(meta.get("pago_tarjeta_activo", 1) or 0),
+                "envio_domicilio_activo": int(meta.get("envio_domicilio_activo", 1) or 0),
+                "seguro_medico_activo": int(meta.get("seguro_medico_activo", 1) or 0),
+                "tarifa_envio_rd": float(meta.get("tarifa_envio_rd") or 0.0),
+                "envio_gratis_desde_rd": float(meta.get("envio_gratis_desde_rd") or 0.0),
+                "lat_farmacia": float(meta.get("lat_farmacia") or 0.0),
+                "lng_farmacia": float(meta.get("lng_farmacia") or 0.0),
+                "regente_nombre": str(meta.get("regente_nombre") or ""),
+                "regente_exequatur": str(meta.get("regente_exequatur") or ""),
+            }
+            for col in dir_info:
+                cname, ctype, notnull, dflt, pk = col[1], (col[2] or "").upper(), col[3], col[4], col[5]
+                if pk or cname in base_vals:
+                    continue
+                if notnull and dflt is None:
+                    base_vals[cname] = 0 if ("INT" in ctype or "REAL" in ctype or "NUM" in ctype) else ""
+            # Evitar conflicto UNIQUE en codigo con otra farmacia distinta
+            dup_code = mconn.execute(
+                "SELECT id FROM farmacias_directorio WHERE codigo = ? AND id != ?",
+                (base_vals["codigo"], int(dest_id)),
+            ).fetchone()
+            if dup_code:
+                base_vals["codigo"] = f"{base_vals['codigo']}-{dest_id}"
+
+            filtered = {k: v for k, v in base_vals.items() if k in dir_cols}
+            if existing:
+                set_clause = ", ".join(f"{k} = ?" for k in filtered.keys())
+                mconn.execute(
+                    f"UPDATE farmacias_directorio SET {set_clause} WHERE id = ?",
+                    list(filtered.values()) + [int(dest_id)],
+                )
+            else:
+                cols_list = ["id"] + list(filtered.keys())
+                placeholders = ", ".join(["?"] * len(cols_list))
+                mconn.execute(
+                    f"INSERT INTO farmacias_directorio ({', '.join(cols_list)}) VALUES ({placeholders})",
+                    [int(dest_id)] + list(filtered.values()),
+                )
+
+    def _merge_app_patients_non_destructive(self, patients: List[Dict[str, Any]]) -> int:
+        """Agrega cuentas de pacientes App que falten sin sobrescribir ni borrar pacientes ya existentes."""
+        if not patients or not isinstance(patients, list):
+            return 0
+        added = 0
+        with self._get_connection() as mconn:
+            cols = {c[1] for c in mconn.execute("PRAGMA table_info(pacientes_usuarios)").fetchall()}
+            if not cols:
+                return 0
+            for p in patients:
+                if not isinstance(p, dict):
+                    continue
+                email = str(p.get("email") or "").strip().lower()
+                tel = str(p.get("telefono") or "").strip()
+                ced = str(p.get("cedula") or "").strip()
+                exists = mconn.execute(
+                    """
+                    SELECT id FROM pacientes_usuarios
+                    WHERE (email != '' AND LOWER(email) = ?)
+                       OR (telefono != '' AND telefono = ?)
+                       OR (cedula != '' AND cedula = ?)
+                    LIMIT 1
+                    """,
+                    (email, tel, ced),
+                ).fetchone()
+                if exists:
+                    continue
+                clean = {k: v for k, v in p.items() if k in cols and k != "id"}
+                if not clean.get("nombre_completo"):
+                    continue
+                try:
+                    c_names = list(clean.keys())
+                    mconn.execute(
+                        f"INSERT INTO pacientes_usuarios ({', '.join(c_names)}) VALUES ({', '.join(['?']*len(c_names))})",
+                        [clean[k] for k in c_names],
+                    )
+                    added += 1
+                except Exception:
+                    pass
+        return added
+
+    def restore_backup_zip(
+        self,
+        zip_bytes: bytes,
+        target_farmacia_id: Optional[int] = None,
+        allow_overwrite_existing: bool = True,
+    ) -> Dict[str, Any]:
         """
-        Restaura un respaldo completo (.zip) generado por create_backup_zip():
-        - Valida formato ZIP, seguridad de rutas (anti Zip-Slip) e integridad SQLite de cada .db.
-        - Guarda una copia de seguridad automática previa si ya existen farmacias.
-        - Restaura farmasys_master.db, tenants/*.db y farmacia_davalsi.db.
-        - Re-ejecuta _init_schema() para compatibilidad con actualizaciones recientes del código.
+        Restaura un respaldo (.zip) de forma 100% AISLADA POR FARMACIA (NO DESTRUCTIVA):
+        - Si existen 2, 3, 4 o más farmacias, restaurar el respaldo de UNA farmacia JAMÁS borra ni modifica
+          las bases de datos ni registros de las demás farmacias.
+        - Si el administrador inició sesión en la Farmacia X (target_farmacia_id = X), bloquea respaldos
+          que pertenezcan a otra farmacia ya registrada (Y != X) para evitar sobrescribir negocios ajenos.
+        - Compatible con respaldos v3 (solo farmacia) y respaldos anteriores v1/v2 (sin sobrescribir farmasys_master.db
+          ni borrar tenants de otras sucursales).
         """
         import io
         import zipfile
@@ -12600,7 +12774,11 @@ class DatabaseManager:
             raise ValueError("El archivo seleccionado no es un respaldo .zip válido.")
 
         buf.seek(0)
-        db_entries: List[Tuple[str, bytes]] = []
+        tenant_entries: List[Tuple[str, bytes]] = []
+        manifest_data: Dict[str, Any] = {}
+        farmacia_meta: Dict[str, Any] = {}
+        app_patients_json: List[Dict[str, Any]] = []
+
         with zipfile.ZipFile(buf, "r") as zf:
             for info in zf.infolist():
                 if info.is_dir():
@@ -12608,139 +12786,195 @@ class DatabaseManager:
                 norm_name = info.filename.replace("\\", "/").lstrip("/")
                 if ".." in norm_name.split("/"):
                     raise ValueError("Archivo ZIP rechazado por contener rutas no seguras.")
-                if not norm_name.lower().endswith(".db"):
-                    continue
-                if not norm_name.startswith("base_datos/"):
-                    continue
                 if info.file_size > 80 * 1024 * 1024:
-                    raise ValueError("Una base de datos dentro del ZIP excede el límite permitido.")
-                raw_db = zf.read(info)
-                db_entries.append((norm_name, raw_db))
+                    raise ValueError("Un archivo dentro del ZIP excede el límite permitido.")
+                if norm_name == "manifest_backup.json":
+                    try:
+                        manifest_data = json.loads(zf.read(info).decode("utf-8"))
+                    except Exception:
+                        manifest_data = {}
+                elif norm_name == "farmacia_meta.json":
+                    try:
+                        farmacia_meta = json.loads(zf.read(info).decode("utf-8"))
+                    except Exception:
+                        farmacia_meta = {}
+                elif norm_name == "pacientes_app.json":
+                    try:
+                        app_patients_json = json.loads(zf.read(info).decode("utf-8"))
+                    except Exception:
+                        app_patients_json = []
+                elif norm_name.lower().endswith(".db") and norm_name.startswith("base_datos/"):
+                    fname = os.path.basename(norm_name)
+                    # NUNCA sobrescribir farmasys_master.db completo (protege todas las demás farmacias)
+                    if fname == "farmasys_master.db":
+                        continue
+                    raw_db = zf.read(info)
+                    if not raw_db.startswith(b"SQLite format 3\x00"):
+                        raise ValueError(f"El archivo '{fname}' dentro del respaldo no es una base SQLite válida.")
+                    tenant_entries.append((norm_name, raw_db))
 
-        if not db_entries:
+        if not tenant_entries:
             raise ValueError(
-                "El archivo .zip no contiene bases de datos válidas dentro de 'base_datos/'. "
+                "El archivo .zip no contiene ninguna base de datos de farmacia válida dentro de 'base_datos/'. "
                 "Asegúrese de subir un respaldo descargado desde FarmaSys POS."
             )
 
-        # Respaldo de seguridad automático antes de sobrescribir si ya había farmacias activas
+        # Leer todas las farmacias actuales en el servidor para evitar colisiones y proteger negocios ajenos
+        with self._get_connection() as mconn:
+            self._ensure_service_columns(mconn)
+            existing_rows = [dict(r) for r in mconn.execute("SELECT * FROM farmacias_directorio WHERE activa = 1").fetchall()]
+
+        existing_by_id = {int(r["id"]): r for r in existing_rows}
+        existing_by_uuid = {str(r.get("uuid_farmacia") or "").strip(): r for r in existing_rows if str(r.get("uuid_farmacia") or "").strip()}
+        existing_by_db = {str(r.get("db_filename") or "").strip(): r for r in existing_rows if str(r.get("db_filename") or "").strip()}
+        existing_by_name = {str(r.get("nombre") or "").strip().lower(): r for r in existing_rows if str(r.get("nombre") or "").strip()}
+        target_fid = int(target_farmacia_id) if target_farmacia_id not in (None, "", 0, "0") else None
+
+        # Si el administrador está autenticado en una farmacia específica (target_fid) y subió un respaldo v2 con varios tenants,
+        # filtrar ÚNICAMENTE el archivo .db que corresponda a SU farmacia!
+        if target_fid is not None and len(tenant_entries) > 1:
+            target_row = existing_by_id.get(target_fid, {})
+            t_uuid = str(target_row.get("uuid_farmacia") or "").strip()
+            t_db = str(target_row.get("db_filename") or "").strip()
+            matched_entries = []
+            for norm_name, raw_db in tenant_entries:
+                fname = os.path.basename(norm_name)
+                inner_meta = self._extract_pharmacy_row_from_sqlite_bytes(raw_db)
+                in_uuid = str(inner_meta.get("uuid_farmacia") or "").strip()
+                in_id = int(inner_meta.get("id") or 0)
+                if (t_uuid and in_uuid and in_uuid == t_uuid) or (t_db and fname == t_db) or (in_id == target_fid):
+                    matched_entries.append((norm_name, raw_db))
+                    break
+            if not matched_entries:
+                raise ValueError(
+                    f"Este respaldo antiguo no contiene datos de tu farmacia actual ('{target_row.get('nombre', target_fid)}'). "
+                    "Por seguridad, no se modificó ninguna otra farmacia."
+                )
+            tenant_entries = matched_entries
+
+        # Guardar copia previa de seguridad SOLO de la farmacia destino (si existe) antes de aplicar cambios
         pre_backup_file = ""
-        try:
-            existing_ph = self.list_public_pharmacies()
-            if existing_ph:
-                pre_bytes, _, _ = self.create_backup_zip(int(existing_ph[0]["id"]))
-                pre_name = f"PreRestore_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+        if target_fid is not None and target_fid in existing_by_id:
+            try:
+                pre_bytes, _, _ = self.create_backup_zip(target_fid)
+                pre_name = f"PreRestore_F{target_fid}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
                 with open(os.path.join(self.backups_dir, pre_name), "wb") as pf:
                     pf.write(pre_bytes)
                 pre_backup_file = pre_name
-        except Exception:
-            pass
-
-        # Validar TODAS las bases antes de sobrescribir ninguna (all-or-nothing)
-        planned_targets: List[Tuple[str, bytes, str]] = []
-        for norm_name, raw_db in db_entries:
-            rel = norm_name[len("base_datos/"):]
-            parts = [p for p in rel.split("/") if p]
-            if not parts:
-                continue
-            fname = os.path.basename(parts[-1])
-            if not fname.endswith(".db") or "/" in fname or "\\" in fname:
-                continue
-            if fname == "farmasys_master.db":
-                target = self.master_db_path
-            elif len(parts) >= 2 and parts[0] == "tenants":
-                target = os.path.join(self.tenants_dir, fname)
-            elif fname == os.path.basename(self.db_path):
-                target = self.db_path
-            else:
-                # Compatibilidad con respaldos v1 (base_datos/farmacia_1_....db)
-                target = os.path.join(self.tenants_dir, fname)
-
-            if not raw_db.startswith(b"SQLite format 3\x00"):
-                raise ValueError(f"El archivo '{fname}' dentro del respaldo no es una base SQLite válida.")
-            planned_targets.append((norm_name, raw_db, target))
-
-        if not planned_targets:
-            raise ValueError("No se encontraron archivos de base de datos válidos para restaurar.")
-
-        restored_files: List[str] = []
-        restored_tenant_names = set()
-        for norm_name, raw_db, target in planned_targets:
-            self._validate_and_restore_sqlite_bytes(raw_db, target)
-            restored_files.append(norm_name)
-            if os.path.dirname(target) == self.tenants_dir:
-                restored_tenant_names.add(os.path.basename(target))
-
-        # Compatibilidad hacia atrás: si el respaldo era v1 (sin farmasys_master.db), sincronizar farmacia al directorio maestro
-        has_master = any(os.path.basename(t) == "farmasys_master.db" for _, _, t in planned_targets)
-        if has_master and os.path.isdir(self.tenants_dir):
-            # Eliminar archivos .db huérfanos en tenants/ que ya no pertenecen al respaldo restaurado
-            for existing_tf in os.listdir(self.tenants_dir):
-                if existing_tf.endswith(".db") and existing_tf not in restored_tenant_names:
-                    try:
-                        os.remove(os.path.join(self.tenants_dir, existing_tf))
-                    except Exception:
-                        pass
-        if not has_master:
-            for _, _, target in planned_targets:
-                if os.path.dirname(target) == self.tenants_dir and os.path.isfile(target):
-                    try:
-                        with sqlite3.connect(target, timeout=10.0) as tconn:
-                            tconn.row_factory = sqlite3.Row
-                            frow = tconn.execute("SELECT * FROM farmacias ORDER BY id ASC LIMIT 1").fetchone()
-                        if frow:
-                            fdict = dict(frow)
-                            with self._get_connection() as mconn:
-                                mconn.execute(
-                                    """
-                                    INSERT OR REPLACE INTO farmacias_directorio (
-                                        id, uuid_farmacia, codigo, nombre, eslogan, ciudad_sector,
-                                        telefono, direccion, telefono_whatsapp, wa_activo, mensaje_factura,
-                                        usuario_admin, clave_hash, pista_clave_demo, rnc, banco_nombre,
-                                        banco_cuenta, horario, db_filename, activa
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-                                    """,
-                                    (
-                                        int(fdict.get("id") or 1),
-                                        fdict.get("uuid_farmacia") or str(uuid.uuid4()),
-                                        fdict.get("codigo") or "FARMACIA-1",
-                                        fdict.get("nombre") or "Farmacia Restaurada",
-                                        fdict.get("eslogan") or "Sistema de Farmacia",
-                                        fdict.get("ciudad_sector") or "",
-                                        fdict.get("telefono") or "",
-                                        fdict.get("direccion") or "",
-                                        fdict.get("telefono_whatsapp") or "",
-                                        int(fdict.get("wa_activo", 1)),
-                                        fdict.get("mensaje_factura") or "¡Gracias por su compra!",
-                                        fdict.get("usuario_admin") or "admin",
-                                        fdict.get("clave_hash") or "",
-                                        fdict.get("pista_clave_demo") or "",
-                                        fdict.get("rnc") or "",
-                                        fdict.get("banco_nombre") or "",
-                                        fdict.get("banco_cuenta") or "",
-                                        fdict.get("horario") or "Lunes a Domingo · 9:00 AM - 10:00 PM",
-                                        os.path.basename(target),
-                                    ),
-                                )
-                    except Exception:
-                        pass
-
-        # Garantizar esquema actualizado tras posibles cambios de código en GitHub
-        self._init_schema()
-
-        # Recopilar estadísticas del estado restaurado
-        restored_pharmacies = self.list_public_pharmacies()
-        total_productos = 0
-        total_ventas = 0
-        for ph in restored_pharmacies:
-            try:
-                with self._get_connection(farmacia_id=int(ph["id"])) as conn:
-                    rp = conn.execute("SELECT COUNT(*) FROM productos WHERE activo = 1").fetchone()
-                    rv = conn.execute("SELECT COUNT(*) FROM transacciones").fetchone()
-                    total_productos += int(rp[0]) if rp else 0
-                    total_ventas += int(rv[0]) if rv else 0
             except Exception:
                 pass
+
+        restored_files: List[str] = []
+        affected_pharmacies: List[Dict[str, Any]] = []
+
+        for norm_name, raw_db in tenant_entries:
+            fname = os.path.basename(norm_name)
+            inner_meta = self._extract_pharmacy_row_from_sqlite_bytes(raw_db)
+            # Combinar farmacia_meta.json (cuando es respaldo de 1 farmacia) con la ficha interna del .db
+            meta = dict(inner_meta)
+            if len(tenant_entries) == 1 and farmacia_meta:
+                for k, v in farmacia_meta.items():
+                    if v not in (None, ""):
+                        meta[k] = v
+
+            in_uuid = str(meta.get("uuid_farmacia") or "").strip()
+            in_orig_id = int(meta.get("id") or manifest_data.get("farmacia_id") or 1)
+            in_name = str(meta.get("nombre") or manifest_data.get("farmacia_nombre") or f"Farmacia #{in_orig_id}").strip()
+
+            # Determinar qué farmacia destino se va a actualizar/crear SIN TOCAR NINGUNA OTRA
+            dest_id: int
+            dest_db_filename: str
+
+            match_by_uuid = existing_by_uuid.get(in_uuid) if in_uuid else None
+
+            if target_fid is not None:
+                target_row = existing_by_id.get(target_fid)
+                if match_by_uuid and int(match_by_uuid["id"]) != target_fid:
+                    raise ValueError(
+                        f"Bloqueado por seguridad: este respaldo pertenece a otra farmacia ('{match_by_uuid['nombre']}'). "
+                        f"Inicia sesión en '{match_by_uuid['nombre']}' para restaurarlo; ninguna farmacia fue modificada."
+                    )
+                if target_row:
+                    t_uuid = str(target_row.get("uuid_farmacia") or "").strip()
+                    # Si el respaldo tiene un UUID distinto y además un nombre diferente al de la farmacia abierta,
+                    # NO sobrescribir la farmacia abierta: verificar si el usuario intentaba subir un respaldo ajeno
+                    if in_uuid and t_uuid and in_uuid != t_uuid and in_name.lower() != str(target_row.get("nombre") or "").strip().lower():
+                        raise ValueError(
+                            f"Este respaldo corresponde a '{in_name}', pero tienes abierta '{target_row['nombre']}'. "
+                            "Cada farmacia solo puede restaurar su propio respaldo para no dañar otros negocios."
+                        )
+                    dest_id = target_fid
+                    dest_db_filename = str(target_row.get("db_filename") or self._tenant_db_filename(dest_id, in_name))
+                else:
+                    dest_id = target_fid
+                    dest_db_filename = self._tenant_db_filename(dest_id, in_name)
+            else:
+                # Restauración desde pantalla de inicio (sin sesión previa) — fusión 100% no destructiva
+                match_by_name = existing_by_name.get(in_name.lower()) if in_name else None
+                matched_existing = match_by_uuid or match_by_name
+                if matched_existing:
+                    if not allow_overwrite_existing:
+                        raise PermissionError(
+                            f"La farmacia '{matched_existing['nombre']}' ya está registrada en el servidor. "
+                            f"Inicia sesión como Administrador dentro de '{matched_existing['nombre']}' para restaurar su respaldo sin afectar a las demás farmacias."
+                        )
+                    dest_id = int(matched_existing["id"])
+                    dest_db_filename = str(matched_existing.get("db_filename") or self._tenant_db_filename(dest_id, in_name))
+                else:
+                    # Farmacia nueva que aún no existe en este servidor -> asignar ID y archivo .db sin colisionar
+                    used_ids = set(existing_by_id.keys())
+                    dest_id = in_orig_id if (in_orig_id > 0 and in_orig_id not in used_ids) else (max(used_ids, default=0) + 1)
+                    candidate_db = fname if (fname.startswith("farmacia_") and fname not in existing_by_db) else self._tenant_db_filename(dest_id, in_name)
+                    if candidate_db in existing_by_db:
+                        candidate_db = self._tenant_db_filename(dest_id, f"{in_name}_{dest_id}")
+                    dest_db_filename = candidate_db
+                    existing_by_id[dest_id] = {"id": dest_id, "nombre": in_name, "db_filename": dest_db_filename, "uuid_farmacia": in_uuid}
+                    if in_uuid:
+                        existing_by_uuid[in_uuid] = existing_by_id[dest_id]
+                    if in_name:
+                        existing_by_name[in_name.lower()] = existing_by_id[dest_id]
+                    existing_by_db[dest_db_filename] = existing_by_id[dest_id]
+
+            dest_path = os.path.join(self.tenants_dir, dest_db_filename)
+            self._validate_and_restore_sqlite_bytes(raw_db, dest_path)
+
+            # Garantizar coherencia interna de farmacia_id si se asignó un ID distinto al original
+            orig_internal_id = int(inner_meta.get("id") or in_orig_id or dest_id)
+            if orig_internal_id != dest_id:
+                self._remap_tenant_farmacia_id(dest_path, orig_internal_id, dest_id)
+
+            # Actualizar ÚNICAMENTE la fila de esta farmacia en farmacias_directorio
+            self._upsert_pharmacy_into_master_directory(meta, dest_id, dest_db_filename)
+            restored_files.append(norm_name)
+
+            # Re-inicializar migraciones nuevas SOLO sobre esta farmacia restaurada
+            try:
+                with self._get_connection(farmacia_id=dest_id) as tconn:
+                    self._init_tenant_schema_on_connection(tconn)
+                    self._ensure_service_columns(tconn)
+                    rp = tconn.execute("SELECT COUNT(*) FROM productos WHERE activo = 1").fetchone()
+                    rv = tconn.execute("SELECT COUNT(*) FROM transacciones").fetchone()
+                    p_cnt = int(rp[0]) if rp else 0
+                    v_cnt = int(rv[0]) if rv else 0
+            except Exception:
+                p_cnt, v_cnt = 0, 0
+
+            affected_pharmacies.append({
+                "id": dest_id,
+                "codigo": str(meta.get("codigo") or f"FARMACIA-{dest_id}"),
+                "nombre": in_name,
+                "productos": p_cnt,
+                "ventas": v_cnt,
+            })
+
+        # Fusionar cuentas de pacientes App sin borrar ni sobrescribir las ya existentes
+        if app_patients_json:
+            self._merge_app_patients_non_destructive(app_patients_json)
+
+        all_pharmacies = self.list_public_pharmacies()
+        other_intact = max(0, len(all_pharmacies) - len(affected_pharmacies))
+        total_productos = sum(a["productos"] for a in affected_pharmacies)
+        total_ventas = sum(a["ventas"] for a in affected_pharmacies)
 
         total_pacientes = 0
         try:
@@ -12750,11 +12984,15 @@ class DatabaseManager:
         except Exception:
             pass
 
+        names_str = ", ".join(a["nombre"] for a in affected_pharmacies)
+        intact_msg = f" ({other_intact} otra(s) farmacia(s) permanecieron 100% intactas)." if other_intact > 0 else "."
         return {
             "ok": True,
-            "message": f"Respaldo restaurado con éxito: {len(restored_pharmacies)} farmacia(s), {total_productos} producto(s), {total_ventas} venta(s) y {total_pacientes} paciente(s) App.",
-            "farmacias_restauradas": len(restored_pharmacies),
-            "farmacias": [{"id": p["id"], "codigo": p["codigo"], "nombre": p["nombre"]} for p in restored_pharmacies],
+            "message": f"Respaldo restaurado SOLO en '{names_str}': {total_productos} producto(s) y {total_ventas} venta(s){intact_msg}",
+            "farmacias_restauradas": len(affected_pharmacies),
+            "otras_farmacias_intactas": other_intact,
+            "total_farmacias_activas": len(all_pharmacies),
+            "farmacias": affected_pharmacies,
             "total_productos": total_productos,
             "total_ventas": total_ventas,
             "total_pacientes_app": total_pacientes,
@@ -12762,32 +13000,44 @@ class DatabaseManager:
             "respaldo_previo": pre_backup_file,
         }
 
-    def list_local_backups(self) -> List[Dict[str, Any]]:
+    def list_local_backups(self, farmacia_id: Optional[int] = None) -> List[Dict[str, Any]]:
         out = []
+        fid_tag = f"_F{int(farmacia_id)}_" if farmacia_id not in (None, "", 0, "0") else None
         for f in sorted(os.listdir(self.backups_dir), reverse=True):
-            if f.endswith(".zip"):
-                p = os.path.join(self.backups_dir, f)
-                out.append({
-                    "archivo": f,
-                    "tamano_kb": round(os.path.getsize(p) / 1024, 1),
-                    "fecha": datetime.fromtimestamp(os.path.getmtime(p)).strftime("%Y-%m-%d %H:%M:%S")
-                })
+            if not f.endswith(".zip"):
+                continue
+            if fid_tag and fid_tag not in f and f"_{int(farmacia_id)}_" not in f:
+                continue
+            p = os.path.join(self.backups_dir, f)
+            out.append({
+                "archivo": f,
+                "tamano_kb": round(os.path.getsize(p) / 1024, 1),
+                "fecha": datetime.fromtimestamp(os.path.getmtime(p)).strftime("%Y-%m-%d %H:%M:%S")
+            })
         return out
 
     def run_automatic_backup(self, farmacia_id: int = 1, keep_last: int = 14, force: bool = False) -> Optional[str]:
-        """Guarda un respaldo diario en farmacia-davalsi/respaldos (conserva los últimos N)."""
+        """Guarda un respaldo diario exclusivo de esta farmacia en farmacia-davalsi/respaldos (conserva los últimos N)."""
         fid = int(farmacia_id or 1)
+        # No generar respaldos vacíos si la farmacia aún no existe
+        try:
+            with self._get_connection() as mconn:
+                exists = mconn.execute("SELECT id FROM farmacias_directorio WHERE id = ? AND activa = 1", (fid,)).fetchone()
+                if not exists:
+                    return None
+        except Exception:
+            return None
         today_tag = datetime.now().strftime("%Y%m%d")
-        prefix = f"Respaldo_Farmacia_Davalsi_{fid}_"
-        existing = [f for f in os.listdir(self.backups_dir) if f.startswith(prefix) and f.endswith(".zip")]
-        if not force and any(f.startswith(prefix + today_tag) for f in existing):
+        fid_marker = f"_F{fid}_"
+        existing = [f for f in os.listdir(self.backups_dir) if fid_marker in f and f.endswith(".zip")]
+        if not force and any(today_tag in f for f in existing):
             return None
         data, filename, _ = self.create_backup_zip(fid)
         path = os.path.join(self.backups_dir, filename)
         with open(path, "wb") as f:
             f.write(data)
         existing = sorted(
-            [f for f in os.listdir(self.backups_dir) if f.startswith(prefix) and f.endswith(".zip")],
+            [f for f in os.listdir(self.backups_dir) if fid_marker in f and f.endswith(".zip")],
             reverse=True
         )
         for old in existing[keep_last:]:

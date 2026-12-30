@@ -788,7 +788,7 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                     return
                 farmacia_id = int(current_user.get("farmacia_id") or 1)
                 if path == "/api/backup/list":
-                    self._send_json(200, {"ok": True, "respaldos": db.list_local_backups(), "carpeta": db.backups_dir})
+                    self._send_json(200, {"ok": True, "respaldos": db.list_local_backups(farmacia_id=farmacia_id), "carpeta": db.backups_dir})
                     return
                 data_zip, filename, stats = db.create_backup_zip(farmacia_id)
                 try:
@@ -1054,21 +1054,10 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/backup/restore":
                 existing_pharmacies = db.list_public_pharmacies()
-                if existing_pharmacies:
-                    current_user = self._get_authenticated_user()
-                    if (
-                        not current_user
-                        or current_user.get("read_only")
-                        or current_user.get("role") not in ("ROL_ADMIN_CAJA", "ADMIN", "SUPERADMIN")
-                    ):
-                        self._send_json(
-                            401,
-                            {
-                                "ok": False,
-                                "error": "Inicie sesión como administrador de la farmacia para restaurar un respaldo sobre datos existentes.",
-                            },
-                        )
-                        return
+                target_fid = None
+                allow_overwrite_existing = True
+                current_user = self._get_authenticated_user()
+                if current_user and not current_user.get("read_only") and current_user.get("role") in ("ROL_ADMIN_CAJA", "ADMIN", "SUPERADMIN"):
                     staff_role = str(current_user.get("staff_role") or "ADMINISTRADOR").upper()
                     if staff_role not in ("ADMINISTRADOR", "ADMIN", "SUPERADMIN", "DUENO", "DUEÑO"):
                         self._send_json(
@@ -1076,6 +1065,11 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                             {"ok": False, "error": "Solo un usuario Administrador puede restaurar respaldos."},
                         )
                         return
+                    target_fid = int(current_user.get("farmacia_id") or 0) or None
+                elif existing_pharmacies:
+                    # Sin sesión previa cuando ya existen farmacias: solo se permite importar
+                    # una farmacia NUEVA que no exista aún en el servidor (jamás sobrescribir una existente).
+                    allow_overwrite_existing = False
 
                 content_len = int(self.headers.get("Content-Length", "0") or "0")
                 if content_len <= 0:
@@ -1097,8 +1091,14 @@ class DavalsiRequestHandler(BaseHTTPRequestHandler):
                     zip_bytes = raw_payload
 
                 try:
-                    res = db.restore_backup_zip(zip_bytes)
+                    res = db.restore_backup_zip(
+                        zip_bytes,
+                        target_farmacia_id=target_fid,
+                        allow_overwrite_existing=allow_overwrite_existing,
+                    )
                     self._send_json(200, res)
+                except PermissionError as pe:
+                    self._send_json(401, {"ok": False, "error": str(pe)})
                 except ValueError as ve:
                     self._send_json(400, {"ok": False, "error": str(ve)})
                 return

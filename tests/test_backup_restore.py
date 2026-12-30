@@ -59,7 +59,7 @@ class TestBackupAndRestore(unittest.TestCase):
             "clave_acceso": "secreto99",
         })
 
-        # 2. Generar respaldo completo (.zip v2)
+        # 2. Generar respaldo privado por farmacia (.zip v3)
         zip_bytes, filename, stats = self.db_src.create_backup_zip(fid)
         self.assertTrue(filename.endswith(".zip"))
         self.assertEqual(stats["farmacias"], 1)
@@ -68,10 +68,13 @@ class TestBackupAndRestore(unittest.TestCase):
 
         with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
             names = zf.namelist()
-            self.assertIn("base_datos/farmasys_master.db", names)
+            self.assertNotIn("base_datos/farmasys_master.db", names)
+            self.assertIn("farmacia_meta.json", names)
+            self.assertIn("pacientes_app.json", names)
             self.assertIn("manifest_backup.json", names)
             self.assertIn("inventario.csv", names)
-            self.assertTrue(any(n.startswith("base_datos/tenants/") and n.endswith(".db") for n in names))
+            tenant_dbs = [n for n in names if n.startswith("base_datos/tenants/") and n.endswith(".db")]
+            self.assertEqual(len(tenant_dbs), 1)
 
         # 3. Verificar que el destino (Render recién desplegado) está en blanco
         self.assertEqual(self.db_dst.list_public_pharmacies(), [])
@@ -112,9 +115,78 @@ class TestBackupAndRestore(unittest.TestCase):
         # Corrupted SQLite inside valid path
         buf2 = io.BytesIO()
         with zipfile.ZipFile(buf2, "w") as zf:
-            zf.writestr("base_datos/farmasys_master.db", b"FAKE_CORRUPTED_DB" * 20)
+            zf.writestr("base_datos/tenants/farmacia_1_fake.db", b"FAKE_CORRUPTED_DB" * 20)
         with self.assertRaises(ValueError):
             self.db_dst.restore_backup_zip(buf2.getvalue())
+
+    def test_multi_pharmacy_restore_never_deletes_other_pharmacies(self):
+        # Crear 4 farmacias independientes en el mismo servidor
+        pharms = {}
+        for idx in range(1, 5):
+            ph = self.db_src.create_pharmacy({
+                "nombre": f"Farmacia Aislada {idx}",
+                "codigo": f"AISLADA-{idx}",
+                "ciudad_sector": f"Sector {idx}",
+                "usuario_admin": f"admin{idx}",
+                "clave_acceso": f"clave{idx}999",
+                "clonar_catalogo_base": False,
+            })
+            fid = int(ph["id"])
+            pharms[idx] = fid
+            self.db_src.create_or_update_product({
+                "farmacia_id": fid,
+                "codigo_barras": f"77000000000{idx}1",
+                "nombre_comercial": f"Prod Inicial F{idx}",
+                "principio_activo": f"Activo F{idx}",
+                "concentracion": "500mg",
+                "categoria": "MEDICAMENTO",
+                "precio_base": 50.0,
+                "stock_total_unidades": 30,
+            })
+
+        # Respaldo privado de Farmacia 2 (contiene SOLO su propio tenant .db)
+        z2, _, _ = self.db_src.create_backup_zip(pharms[2])
+        z1, _, _ = self.db_src.create_backup_zip(pharms[1])
+
+        # Agregar cambios nuevos en F1, F3, F4 y modificar F2
+        for idx in (1, 3, 4):
+            self.db_src.create_or_update_product({
+                "farmacia_id": pharms[idx],
+                "codigo_barras": f"88000000000{idx}9",
+                "nombre_comercial": f"Prod Nuevo F{idx}",
+                "principio_activo": f"Nuevo F{idx}",
+                "concentracion": "100mg",
+                "categoria": "MEDICAMENTO",
+                "precio_base": 99.0,
+                "stock_total_unidades": 10,
+            })
+        self.db_src.create_or_update_product({
+            "farmacia_id": pharms[2],
+            "codigo_barras": "9999999999999",
+            "nombre_comercial": "Temporal F2",
+            "principio_activo": "Temp",
+            "concentracion": "10mg",
+            "categoria": "MEDICAMENTO",
+            "precio_base": 15.0,
+            "stock_total_unidades": 5,
+        })
+
+        # Restaurar respaldo de F2 -> solo cambia F2; F1, F3 y F4 siguen intactas con sus productos nuevos
+        res = self.db_src.restore_backup_zip(z2, target_farmacia_id=pharms[2])
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["farmacias_restauradas"], 1)
+        self.assertEqual(res["otras_farmacias_intactas"], 3)
+        self.assertEqual(len(self.db_src.list_public_pharmacies()), 4)
+
+        codes_f2 = {p["codigo_barras"] for p in self.db_src.list_products(farmacia_id=pharms[2])}
+        self.assertEqual(codes_f2, {"7700000000021"})
+        for idx in (1, 3, 4):
+            codes = {p["codigo_barras"] for p in self.db_src.list_products(farmacia_id=pharms[idx])}
+            self.assertEqual(codes, {f"77000000000{idx}1", f"88000000000{idx}9"})
+
+        # Bloquear intento de subir respaldo de F1 estando dentro de F2
+        with self.assertRaises(ValueError):
+            self.db_src.restore_backup_zip(z1, target_farmacia_id=pharms[2])
 
 
 if __name__ == "__main__":
